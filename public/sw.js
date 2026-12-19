@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nagmind-pwa-v2';
+const CACHE_NAME = 'anthony-ai-pwa-v3';
 const APP_SHELL = ['/', '/manifest.json', '/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png'];
 
 self.addEventListener('install', (event) => {

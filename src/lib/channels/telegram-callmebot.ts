@@ -18,7 +18,7 @@ export class TelegramCallMeBotChannel implements NotificationChannel {
 
   async send({ task, step, profile }: NotificationPayload): Promise<ChannelDispatchResult> {
     const ownerLabel = profile.display_name || 'User';
-    const ttsText = `Urgent NagMind reminder for ${ownerLabel}. Step ${step}. ${task.title}. Please mark done or snooze.`;
+    const ttsText = `Urgent Anthony-ai reminder for ${ownerLabel}. ${task.title}. Please mark it done or snooze.`;
     const normalizedUser = normalizeTelegramUser(profile.telegram_user);
 
     if (!profile.telegram_enabled) {

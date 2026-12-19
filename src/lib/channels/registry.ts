@@ -81,11 +81,8 @@ export function buildIntegrationCards(profile: UserProfile): IntegrationStatusCa
     {
       id: 'personal_whatsapp',
       scope: 'personal',
-      name: 'Personal WhatsApp (Step 1)',
-      role:
-        profile.whatsapp_provider === 'callmebot'
-          ? 'CallMeBot personal WhatsApp delivery'
-          : 'Meta Cloud API delivery + two-way replies',
+      name: 'WhatsApp Alerts',
+      role: 'Messages and quick replies ("done" or "snooze 15")',
       health: waPersonalHealth,
       envKeys:
         profile.whatsapp_provider === 'callmebot'
@@ -93,57 +90,57 @@ export function buildIntegrationCards(profile: UserProfile): IntegrationStatusCa
           : ['whatsapp_number'],
       detail:
         waPersonalHealth === 'CONNECTED'
-          ? `Active for ${normalizedPhone} via ${profile.whatsapp_provider === 'callmebot' ? 'CallMeBot' : 'Meta Gateway'}.`
+          ? `Ready to message ${normalizedPhone}.`
           : waPersonalHealth === 'DISABLED'
-            ? 'Disabled in your personal profile.'
+            ? 'Paused in your settings.'
             : waPersonalHealth === 'NOT_SET'
               ? profile.whatsapp_provider === 'callmebot'
-                ? 'Save your WhatsApp number and CallMeBot API key above.'
-                : 'Save your personal WhatsApp number (+91...) above.'
+                ? 'Add your WhatsApp number and CallMeBot key in Advanced Settings.'
+                : 'Add your WhatsApp number to start getting reminders.'
               : profile.whatsapp_provider === 'mock'
-                ? 'Profile provider set to Mock Mode.'
-                : `Number saved (${normalizedPhone}), waiting on shared Meta Gateway keys.`,
+                ? 'Set to preview mode in Advanced Settings.'
+                : `Number saved (${normalizedPhone}). WhatsApp sending is not active yet.`,
       canToggle: true,
       enabled: profile.whatsapp_enabled && profile.whatsapp_provider !== 'disabled',
       testChannel:
         profile.whatsapp_provider === 'callmebot' ? 'whatsapp_callmebot' : 'whatsapp_meta',
-      testLabel: 'Test WhatsApp',
+      testLabel: 'Send Test Message',
     },
     {
       id: 'personal_telegram',
       scope: 'personal',
-      name: 'Personal Telegram VoIP (Step 2)',
-      role: 'Ringing CallMeBot TTS voice call',
+      name: 'Telegram Voice Calls',
+      role: 'Automated phone call when a reminder is missed',
       health: telegramHealth,
       envKeys: ['telegram_user'],
       detail:
         telegramHealth === 'CONNECTED'
-          ? `Calls ${normalizedTelegram} at T+${profile.step2_delay_min}m via CallMeBot HTTPS.`
+          ? `Calls ${normalizedTelegram} if you miss a WhatsApp alert.`
           : telegramHealth === 'DISABLED'
-            ? 'Disabled in your personal profile.'
-            : 'Enter your Telegram username (authorize @CallMeBot_txtbot first).',
+            ? 'Paused in your settings.'
+            : 'Add your Telegram username to enable voice calls.',
       canToggle: true,
       enabled: profile.telegram_enabled,
       testChannel: 'telegram_callmebot',
-      testLabel: 'Test Telegram Call',
+      testLabel: 'Send Test Call',
     },
     {
       id: 'personal_ntfy',
       scope: 'personal',
-      name: 'Personal ntfy.sh Alarm (Step 3)',
-      role: 'Urgent push for Android MacroDroid full-screen alarm',
+      name: 'Backup Alarm',
+      role: 'Urgent push alert as a final fallback',
       health: ntfyHealth,
       envKeys: ['ntfy_topic'],
       detail:
         ntfyHealth === 'CONNECTED'
-          ? `Publishes Priority: urgent to "${normalizedTopic}" at T+${profile.step3_delay_min}m.`
+          ? `Sends urgent backup alarms to "${normalizedTopic}".`
           : ntfyHealth === 'DISABLED'
-            ? 'Disabled in your personal profile.'
-            : 'Enter a private ntfy topic name above.',
+            ? 'Paused in your settings.'
+            : 'Optional: add a private backup alarm topic in Advanced Settings.',
       canToggle: true,
       enabled: profile.ntfy_enabled,
       testChannel: 'ntfy',
-      testLabel: 'Test ntfy',
+      testLabel: 'Test Backup Alarm',
     },
 
     // Shared Server Gateway Cards

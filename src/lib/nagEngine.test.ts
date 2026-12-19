@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildTelegramCallUrl,
+  dateAndTimeToKolkataIso,
   evaluateEscalationStep,
+  formatAlarmLabel,
   formatCountdown,
+  isoToDateAndTimeInputs,
   normalizeNtfyTopic,
   normalizePhone,
   normalizePhoneForStorage,
@@ -22,7 +25,7 @@ const defaultProfile: UserProfile = {
   whatsapp_provider: 'meta',
   callmebot_wa_api_key: null,
   telegram_user: '@bhargav',
-  ntfy_topic: 'nagmind-bhargav',
+  ntfy_topic: 'anthony-bhargav',
   whatsapp_enabled: true,
   telegram_enabled: true,
   ntfy_enabled: true,
@@ -196,4 +199,45 @@ test('parseChannelResponseSnippet extracts clean messages from Meta, ntfy, and C
     'Success! Calling user now.',
   );
 });
+
+test('isoToDateAndTimeInputs and dateAndTimeToKolkataIso round-trip in Asia/Kolkata', () => {
+  // 2026-12-18T12:30:00Z is 18:00 IST (+05:30)
+  assert.deepEqual(isoToDateAndTimeInputs('2026-12-18T12:30:00.000Z'), {
+    date: '2026-12-18',
+    time: '18:00',
+  });
+  assert.equal(
+    dateAndTimeToKolkataIso('2026-12-18', '18:00'),
+    '2026-12-18T18:00:00+05:30',
+  );
+  assert.deepEqual(isoToDateAndTimeInputs('2026-12-18T18:00:00+05:30'), {
+    date: '2026-12-18',
+    time: '18:00',
+  });
+});
+
+test('formatAlarmLabel displays Today, Tomorrow, weekday, Snoozed, and Completed labels', () => {
+  const now = new Date('2026-12-18T10:00:00+05:30');
+  assert.equal(
+    formatAlarmLabel('2026-12-18T18:00:00+05:30', 'ACTIVE', null, now),
+    'Today · 6:00 PM',
+  );
+  assert.equal(
+    formatAlarmLabel('2026-12-19T09:30:00+05:30', 'ACTIVE', null, now),
+    'Tomorrow · 9:30 AM',
+  );
+  assert.equal(
+    formatAlarmLabel('2026-12-21T07:15:00+05:30', 'ACTIVE', null, now),
+    'Mon, Dec 21 · 7:15 AM',
+  );
+  assert.equal(
+    formatAlarmLabel('2026-12-18T18:00:00+05:30', 'SNOOZED', '2026-12-18T18:30:00+05:30', now),
+    'Snoozed · Today, 6:30 PM',
+  );
+  assert.equal(
+    formatAlarmLabel('2026-12-18T18:00:00+05:30', 'DONE', null, now),
+    'Completed',
+  );
+});
+
 

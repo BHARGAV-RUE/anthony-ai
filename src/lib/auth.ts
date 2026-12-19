@@ -2,15 +2,15 @@ import crypto from 'node:crypto';
 import { getSupabaseAdminClient, isSupabaseConfigured } from '@/lib/db';
 import type { AuthUser } from '@/types/nagmind';
 
-const globalForAuth = globalThis as unknown as { __nagmindSessionSecret?: string };
+const globalForAuth = globalThis as unknown as { __anthonySessionSecret?: string };
 
 function getDemoSigningSecret(): string {
   const envSecret = (process.env.CRON_SECRET || '').trim();
   if (envSecret) return envSecret;
-  if (!globalForAuth.__nagmindSessionSecret) {
-    globalForAuth.__nagmindSessionSecret = crypto.randomBytes(32).toString('hex');
+  if (!globalForAuth.__anthonySessionSecret) {
+    globalForAuth.__anthonySessionSecret = crypto.randomBytes(32).toString('hex');
   }
-  return globalForAuth.__nagmindSessionSecret;
+  return globalForAuth.__anthonySessionSecret;
 }
 
 interface DemoTokenPayload {

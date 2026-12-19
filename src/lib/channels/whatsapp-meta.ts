@@ -17,7 +17,7 @@ export class WhatsAppMetaChannel implements NotificationChannel {
 
   async send({ task, step, profile }: NotificationPayload): Promise<ChannelDispatchResult> {
     const ownerLabel = profile.display_name ? `${profile.display_name}` : 'User';
-    const message = `[NagMind Step ${step} | ${task.priority}] ${task.title}. Due: ${task.due_time}. Reply "done" or "snooze 15".`;
+    const message = `[Anthony-ai | ${task.priority}] Reminder: ${task.title}. Reply "done" or "snooze 15".`;
     const phone = (profile.whatsapp_number || '').trim();
     const normalizedDigits = normalizePhone(phone);
 

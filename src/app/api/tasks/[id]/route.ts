@@ -122,7 +122,7 @@ export async function PATCH(
           step_number: existing.current_escalation_step,
           channel: 'USER_ACK',
           status: 'SUCCESS',
-          payload_summary: 'Marked DONE via NagMind UI.',
+          payload_summary: 'Marked done in Anthony-ai.',
           response_snippet: 'All further escalation stopped.',
         });
       } else if (body.status === 'SNOOZED') {

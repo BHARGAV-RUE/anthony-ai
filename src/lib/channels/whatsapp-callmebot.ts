@@ -14,7 +14,7 @@ export class WhatsAppCallMeBotChannel implements NotificationChannel {
 
   async send({ task, step, profile }: NotificationPayload): Promise<ChannelDispatchResult> {
     const ownerLabel = profile.display_name || 'User';
-    const message = `[NagMind Step ${step} | ${task.priority}] ${task.title}. Due: ${task.due_time}.`;
+    const message = `[Anthony-ai | ${task.priority}] Reminder: ${task.title}.`;
     const phone = (profile.whatsapp_number || '').trim();
     const normalizedDigits = normalizePhone(phone);
     const apiKey = (profile.callmebot_wa_api_key || '').trim();

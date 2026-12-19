@@ -12,6 +12,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { AuthScreen } from '@/components/AuthScreen';
+import { OnboardingView } from '@/components/OnboardingView';
 import { TasksView } from '@/components/TasksView';
 import { QuickAddView } from '@/components/QuickAddView';
 import { LogsView } from '@/components/LogsView';
@@ -49,6 +50,7 @@ const DEFAULT_PROFILE: UserProfile = {
 
 export default function HomePage() {
   const [authReady, setAuthReady] = useState(false);
+  const [authSlow, setAuthSlow] = useState(false);
   const [supabaseAuthEnabled, setSupabaseAuthEnabled] = useState(false);
   const [supabaseRuntimeConfig, setSupabaseRuntimeConfig] = useState<{
     url: string | null;
@@ -67,18 +69,46 @@ export default function HomePage() {
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
   const [integrations, setIntegrations] = useState<IntegrationStatusCard[]>([]);
   const [loading, setLoading] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [onboardingSkipped, setOnboardingSkipped] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const syncVersionRef = useRef(0);
   const { theme, toggleTheme } = useTheme();
 
   useEffect(() => {
     let active = true;
+    let settled = false;
     let unsubscribe: (() => void) | undefined;
+    const controller = new AbortController();
+
+    const finish = () => {
+      if (!active || settled) return;
+      settled = true;
+      setAuthReady(true);
+    };
+
+    const slowTimer = window.setTimeout(() => {
+      if (active && !settled) setAuthSlow(true);
+    }, 2_500);
+
+    const fetchTimeout = window.setTimeout(() => {
+      controller.abort();
+    }, 6_000);
+
+    const hardFallbackTimer = window.setTimeout(() => {
+      if (active && !settled) {
+        setAuthConfigError(
+          'Sign-in check took too long to respond. Continue below or refresh to retry.',
+        );
+        finish();
+      }
+    }, 7_500);
 
     (async () => {
       try {
         const res = await fetch('/api/auth/config', {
           cache: 'no-store',
-          signal: AbortSignal.timeout(8_000),
+          signal: controller.signal,
         });
         if (!res.ok) {
           throw new Error(`Auth config endpoint returned HTTP ${res.status}.`);
@@ -108,15 +138,13 @@ export default function HomePage() {
             anonKey: cfg.supabaseAnonKey,
           });
           if (!sb) {
-            setAuthConfigError(
-              'Supabase Auth client could not be initialized. Verify NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.',
-            );
+            setAuthConfigError('Sign-in service could not be started. Please refresh to retry.');
           } else {
             const sessionPromise = sb.auth.getSession();
             const timeoutPromise = new Promise<never>((_, reject) =>
               window.setTimeout(
                 () => reject(new Error('Supabase Auth session check timed out.')),
-                6_000,
+                5_000,
               ),
             );
             try {
@@ -144,41 +172,54 @@ export default function HomePage() {
               }
             }
 
-            const sub = sb.auth.onAuthStateChange((_event, session) => {
-              if (!active) return;
-              if (session?.user) {
-                setToken(session.access_token);
-                setUser({
-                  id: session.user.id,
-                  email: session.user.email || '',
-                  display_name:
-                    (session.user.user_metadata?.display_name as string) ||
-                    session.user.email?.split('@')[0] ||
-                    'User',
-                });
-              } else {
-                setToken(null);
-                setUser(null);
-              }
-            });
-            unsubscribe = () => sub.data.subscription.unsubscribe();
+            try {
+              const sub = sb.auth.onAuthStateChange((_event, session) => {
+                if (!active) return;
+                if (session?.user) {
+                  setToken(session.access_token);
+                  setUser({
+                    id: session.user.id,
+                    email: session.user.email || '',
+                    display_name:
+                      (session.user.user_metadata?.display_name as string) ||
+                      session.user.email?.split('@')[0] ||
+                      'User',
+                  });
+                } else {
+                  setToken(null);
+                  setUser(null);
+                }
+              });
+              unsubscribe = () => sub.data.subscription.unsubscribe();
+            } catch {
+              // Non-fatal: login form still works without live listener
+            }
           }
         }
       } catch (err) {
         if (active) {
           setAuthConfigError(
             err instanceof Error
-              ? `Failed to load auth configuration: ${err.message}`
+              ? err.name === 'AbortError'
+                ? 'Timed out while loading authentication configuration.'
+                : `Failed to load auth configuration: ${err.message}`
               : 'Failed to load auth configuration.',
           );
         }
       } finally {
-        if (active) setAuthReady(true);
+        window.clearTimeout(slowTimer);
+        window.clearTimeout(fetchTimeout);
+        window.clearTimeout(hardFallbackTimer);
+        finish();
       }
     })();
 
     return () => {
       active = false;
+      window.clearTimeout(slowTimer);
+      window.clearTimeout(fetchTimeout);
+      window.clearTimeout(hardFallbackTimer);
+      controller.abort();
       unsubscribe?.();
     };
   }, []);
@@ -197,7 +238,7 @@ export default function HomePage() {
     const versionAtStart = syncVersionRef.current;
     setLoading(true);
     try {
-      const [tasksRes, logsRes, settingsRes] = await Promise.all([
+      const results = await Promise.allSettled([
         authFetch('/api/tasks'),
         authFetch('/api/logs'),
         authFetch('/api/settings'),
@@ -205,24 +246,70 @@ export default function HomePage() {
 
       if (versionAtStart !== syncVersionRef.current) return;
 
-      if (tasksRes.status === 401 || logsRes.status === 401 || settingsRes.status === 401) {
+      const [tasksResult, logsResult, settingsResult] = results;
+      let anyUnauthorized = false;
+      let anyNetworkFailure = false;
+      let anySuccess = false;
+
+      if (tasksResult.status === 'fulfilled') {
+        if (tasksResult.value.status === 401) {
+          anyUnauthorized = true;
+        } else if (tasksResult.value.ok) {
+          const tData = await tasksResult.value.json().catch(() => null);
+          if (tData) {
+            setTasks(tData.tasks || []);
+            anySuccess = true;
+          }
+        }
+      } else {
+        anyNetworkFailure = true;
+      }
+
+      if (logsResult.status === 'fulfilled') {
+        if (logsResult.value.status === 401) {
+          anyUnauthorized = true;
+        } else if (logsResult.value.ok) {
+          const lData = await logsResult.value.json().catch(() => null);
+          if (lData) {
+            setLogs(lData.logs || []);
+            anySuccess = true;
+          }
+        }
+      } else {
+        anyNetworkFailure = true;
+      }
+
+      if (settingsResult.status === 'fulfilled') {
+        if (settingsResult.value.status === 401) {
+          anyUnauthorized = true;
+        } else if (settingsResult.value.ok) {
+          const sData = (await settingsResult.value.json().catch(() => null)) as SettingsApiResponse | null;
+          if (sData) {
+            setProfile(sData.profile);
+            setIntegrations(sData.integrations);
+            setSettingsLoaded(true);
+            anySuccess = true;
+          }
+        }
+      } else {
+        anyNetworkFailure = true;
+      }
+
+      if (anyUnauthorized) {
         setUser(null);
         setToken(null);
+        setSyncError(null);
         return;
       }
 
-      if (tasksRes.ok) {
-        const tData = await tasksRes.json();
-        setTasks(tData.tasks || []);
+      if (anyNetworkFailure) {
+        setSyncError('Connection interrupted while syncing. Retrying automatically.');
+      } else if (anySuccess) {
+        setSyncError(null);
       }
-      if (logsRes.ok) {
-        const lData = await logsRes.json();
-        setLogs(lData.logs || []);
-      }
-      if (settingsRes.ok) {
-        const sData = (await settingsRes.json()) as SettingsApiResponse;
-        setProfile(sData.profile);
-        setIntegrations(sData.integrations);
+    } catch {
+      if (versionAtStart === syncVersionRef.current) {
+        setSyncError('Connection interrupted while syncing. Retrying automatically.');
       }
     } finally {
       setLoading(false);
@@ -231,13 +318,18 @@ export default function HomePage() {
 
   useEffect(() => {
     if (!user || !token) return;
-    refreshAll();
-    const timer = window.setInterval(refreshAll, 30_000);
+    void refreshAll();
+    const timer = window.setInterval(() => {
+      void refreshAll();
+    }, 30_000);
     return () => window.clearInterval(timer);
   }, [user, token, refreshAll]);
 
   const handleAuthenticated = (nextUser: AuthUser, nextToken: string) => {
     syncVersionRef.current += 1;
+    setSyncError(null);
+    setSettingsLoaded(false);
+    setOnboardingSkipped(false);
     setTasks([]);
     setLogs([]);
     setProfile({
@@ -254,11 +346,18 @@ export default function HomePage() {
   const handleLogout = async () => {
     syncVersionRef.current += 1;
     if (supabaseAuthEnabled) {
-      const sb = getSupabaseBrowserClient(supabaseRuntimeConfig);
-      await sb?.auth.signOut();
+      try {
+        const sb = getSupabaseBrowserClient(supabaseRuntimeConfig);
+        await sb?.auth.signOut();
+      } catch {
+        // Clear local session even if signOut request fails offline
+      }
     }
     setUser(null);
     setToken(null);
+    setSyncError(null);
+    setSettingsLoaded(false);
+    setOnboardingSkipped(false);
     setTasks([]);
     setLogs([]);
     setProfile(DEFAULT_PROFILE);
@@ -295,44 +394,78 @@ export default function HomePage() {
 
   const handleDone = async (id: number) => {
     syncVersionRef.current += 1;
-    await authFetch(`/api/tasks/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'DONE' }),
-    });
-    await refreshAll();
+    try {
+      await authFetch(`/api/tasks/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'DONE' }),
+      });
+      await refreshAll();
+    } catch {
+      setSyncError('Unable to reach the server to mark that task done.');
+    }
   };
 
   const handleSnooze = async (id: number, minutes: number) => {
     syncVersionRef.current += 1;
-    await authFetch(`/api/tasks/${id}`, {
+    try {
+      await authFetch(`/api/tasks/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'SNOOZED', snooze_minutes: minutes }),
+      });
+      await refreshAll();
+    } catch {
+      setSyncError('Unable to reach the server to snooze that reminder.');
+    }
+  };
+
+  const handleUpdateTask = async (id: number, patch: Partial<ParsedTaskInput>) => {
+    syncVersionRef.current += 1;
+    const res = await authFetch(`/api/tasks/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'SNOOZED', snooze_minutes: minutes }),
+      body: JSON.stringify(patch),
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Could not update reminder.');
+    }
     await refreshAll();
   };
 
   const handleTriggerAlert = async (id: number) => {
     syncVersionRef.current += 1;
-    await authFetch(`/api/tasks/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ trigger_alert: true }),
-    });
-    await refreshAll();
+    try {
+      await authFetch(`/api/tasks/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trigger_alert: true }),
+      });
+      await refreshAll();
+    } catch {
+      setSyncError('Unable to reach the server to trigger an alert.');
+    }
   };
 
   const handleDelete = async (id: number) => {
     syncVersionRef.current += 1;
-    await authFetch(`/api/tasks/${id}`, { method: 'DELETE' });
-    await refreshAll();
+    try {
+      await authFetch(`/api/tasks/${id}`, { method: 'DELETE' });
+      await refreshAll();
+    } catch {
+      setSyncError('Unable to reach the server to delete that task.');
+    }
   };
 
   const handleClearLogs = async () => {
     syncVersionRef.current += 1;
-    await authFetch('/api/logs', { method: 'DELETE' });
-    await refreshAll();
+    try {
+      await authFetch('/api/logs', { method: 'DELETE' });
+      await refreshAll();
+    } catch {
+      setSyncError('Unable to reach the server to clear logs.');
+    }
   };
 
   const handleSaveProfile = async (next: UserProfile): Promise<UserProfile> => {
@@ -388,33 +521,50 @@ export default function HomePage() {
   };
 
   const handleSimulateWebhookReply = async (text: string, fromPhone?: string) => {
-    const res = await authFetch('/api/webhook/whatsapp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, from: fromPhone }),
-    });
-    const data = await res.json();
-    await refreshAll();
-    if (data.handled) {
-      return `Acknowledged "${data.task?.title}" for ${data.matchedUser || 'user'} (${data.command?.action}).`;
+    try {
+      const res = await authFetch('/api/webhook/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, from: fromPhone }),
+      });
+      const data = await res.json().catch(() => ({}));
+      await refreshAll();
+      if (data.handled) {
+        return `Acknowledged "${data.task?.title}" for ${data.matchedUser || 'user'} (${data.command?.action}).`;
+      }
+      return data.reason || 'Reply logged as unrecognized or no active task found.';
+    } catch {
+      return 'Network error sending simulated webhook reply.';
     }
-    return data.reason || 'Reply logged as unrecognized or no active task found.';
   };
 
   const handleRunSchedulerTick = async () => {
-    const res = await fetch('/api/tick', { method: 'POST' });
-    const data = await res.json();
-    await refreshAll();
-    if (!res.ok) {
-      return data.error || 'Tick protected by CRON_SECRET — call via cron-job.org with secret.';
+    try {
+      const res = await fetch('/api/tick', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      await refreshAll();
+      if (!res.ok) {
+        return data.error || 'Tick protected by CRON_SECRET — call via cron-job.org with secret.';
+      }
+      return `Checked ${data.checked} task(s), triggered ${data.triggered} alert(s) (${data.mocked} mocked).`;
+    } catch {
+      return 'Network error running scheduler tick.';
     }
-    return `Checked ${data.checked} task(s), triggered ${data.triggered} alert(s) (${data.mocked} mocked).`;
   };
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F17] text-slate-500 dark:text-slate-400 flex items-center justify-center text-sm">
-        Loading NagMind...
+      <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300 flex flex-col items-center justify-center gap-3 px-4 text-center text-sm">
+        <p>{authSlow ? 'Still getting things ready...' : 'Loading Anthony-ai...'}</p>
+        {authSlow && (
+          <button
+            type="button"
+            onClick={() => setAuthReady(true)}
+            className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A26] text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+          >
+            Continue to Sign In
+          </button>
+        )}
       </div>
     );
   }
@@ -434,14 +584,41 @@ export default function HomePage() {
     );
   }
 
+  const needsOnboarding =
+    settingsLoaded &&
+    !onboardingSkipped &&
+    !(profile.whatsapp_number || '').trim() &&
+    !(profile.telegram_user || '').trim();
+
+  if (needsOnboarding) {
+    return (
+      <OnboardingView
+        profile={profile}
+        userEmail={user.email}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onSaveProfile={handleSaveProfile}
+        onTestChannel={handleTestChannel}
+        onComplete={() => {
+          setOnboardingSkipped(true);
+          setScreen('tasks');
+        }}
+        onSkip={() => {
+          setOnboardingSkipped(true);
+          setScreen('tasks');
+        }}
+      />
+    );
+  }
+
   const navItems: Array<{
     id: Screen;
     label: string;
     Icon: React.FC<{ className?: string }>;
   }> = [
-    { id: 'tasks', label: 'Tasks', Icon: CheckSquare },
+    { id: 'tasks', label: 'Reminders', Icon: CheckSquare },
     { id: 'add', label: 'Quick Add', Icon: PlusCircle },
-    { id: 'logs', label: 'Logs', Icon: History },
+    { id: 'logs', label: 'History', Icon: History },
     { id: 'settings', label: 'Settings', Icon: SlidersHorizontal },
   ];
 
@@ -455,7 +632,7 @@ export default function HomePage() {
           className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
         >
           <Bell className="w-5 h-5 text-orange-600 dark:text-orange-400" />
-          <span>NagMind</span>
+          <span>Anthony-ai</span>
         </button>
 
         <div className="flex items-center gap-1">
@@ -488,7 +665,7 @@ export default function HomePage() {
             className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
           >
             <Bell className="w-5 h-5 text-orange-600 dark:text-orange-400" />
-            <span>NagMind</span>
+            <span>Anthony-ai</span>
           </button>
 
           <nav aria-label="Primary navigation" className="flex items-center gap-7">
@@ -528,6 +705,22 @@ export default function HomePage() {
       </header>
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8">
+        {syncError && (
+          <div
+            role="status"
+            data-testid="sync-error-banner"
+            className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200"
+          >
+            <span>{syncError}</span>
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              className="min-h-[36px] px-3 py-1 rounded-lg border border-amber-500/40 font-semibold hover:bg-amber-500/15 transition whitespace-nowrap"
+            >
+              Retry Sync
+            </button>
+          </div>
+        )}
         {screen === 'tasks' && (
           <TasksView
             tasks={tasks}
@@ -535,10 +728,10 @@ export default function HomePage() {
             loading={loading}
             onDone={handleDone}
             onSnooze={handleSnooze}
+            onUpdateTask={handleUpdateTask}
             onTriggerAlert={handleTriggerAlert}
             onDelete={handleDelete}
             onOpenQuickAdd={() => setScreen('add')}
-            onRunSchedulerTick={handleRunSchedulerTick}
           />
         )}
 
@@ -553,9 +746,7 @@ export default function HomePage() {
         {screen === 'logs' && (
           <LogsView
             logs={logs}
-            defaultPhone={profile.whatsapp_number}
             onClearLogs={handleClearLogs}
-            onSimulateWebhookReply={handleSimulateWebhookReply}
           />
         )}
 
@@ -568,6 +759,8 @@ export default function HomePage() {
             onToggleTheme={toggleTheme}
             onSaveProfile={handleSaveProfile}
             onTestChannel={handleTestChannel}
+            onRunSchedulerTick={handleRunSchedulerTick}
+            onSimulateWebhookReply={handleSimulateWebhookReply}
             onLogout={handleLogout}
           />
         )}

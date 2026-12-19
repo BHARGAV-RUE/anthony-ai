@@ -3,16 +3,24 @@
 import React, { useMemo, useState } from 'react';
 import {
   BellRing,
+  Calendar,
   Check,
   Clock,
   MessageSquare,
+  Pencil,
   PhoneCall,
   Plus,
   Siren,
   Trash2,
+  X,
 } from 'lucide-react';
-import { formatCountdown } from '@/lib/nagEngine';
-import type { Task, TaskStatus, UserProfile } from '@/types/nagmind';
+import {
+  dateAndTimeToKolkataIso,
+  formatAlarmLabel,
+  formatCountdown,
+  isoToDateAndTimeInputs,
+} from '@/lib/nagEngine';
+import type { ParsedTaskInput, Priority, Task, TaskStatus, UserProfile } from '@/types/nagmind';
 
 interface TasksViewProps {
   tasks: Task[];
@@ -20,19 +28,26 @@ interface TasksViewProps {
   loading: boolean;
   onDone: (id: number) => Promise<void>;
   onSnooze: (id: number, minutes: number) => Promise<void>;
+  onUpdateTask: (id: number, patch: Partial<ParsedTaskInput>) => Promise<void>;
   onTriggerAlert: (id: number) => Promise<void>;
   onDelete: (id: number) => Promise<void>;
   onOpenQuickAdd: () => void;
-  onRunSchedulerTick: () => Promise<string | null>;
 }
 
 type FilterTab = 'ACTIVE' | 'SNOOZED' | 'DONE' | 'ALL';
 
 const STEP_LABELS: Record<number, string> = {
-  0: 'Waiting for due time',
-  1: 'Step 1/3 · WhatsApp alert',
-  2: 'Step 2/3 · Telegram VoIP call',
-  3: 'Step 3/3 · ntfy Urgent Alarm',
+  0: 'Scheduled',
+  1: 'WhatsApp sent',
+  2: 'Voice call sent',
+  3: 'Backup alarm sent',
+};
+
+const PRIORITY_LABELS: Record<Task['priority'], string> = {
+  CRITICAL: 'Urgent',
+  HIGH: 'High',
+  MEDIUM: 'Medium',
+  LOW: 'Low',
 };
 
 const PRIORITY_TEXT_STYLE: Record<Task['priority'], string> = {
@@ -42,21 +57,33 @@ const PRIORITY_TEXT_STYLE: Record<Task['priority'], string> = {
   LOW: 'text-slate-500 dark:text-slate-400 font-medium',
 };
 
+interface EditDraft {
+  id: number;
+  title: string;
+  notes: string;
+  date: string;
+  time: string;
+  repeat_interval_minutes: number;
+  priority: Priority;
+  escalation_enabled: boolean;
+}
+
 export const TasksView: React.FC<TasksViewProps> = ({
   tasks,
   profile,
   loading,
   onDone,
   onSnooze,
+  onUpdateTask,
   onTriggerAlert,
   onDelete,
   onOpenQuickAdd,
-  onRunSchedulerTick,
 }) => {
   const [filter, setFilter] = useState<FilterTab>('ACTIVE');
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [tickBusy, setTickBusy] = useState(false);
-  const [tickNotice, setTickNotice] = useState<string | null>(null);
+  const [editing, setEditing] = useState<EditDraft | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   const counts = useMemo(() => {
     const map: Record<TaskStatus | 'ALL', number> = {
@@ -83,14 +110,48 @@ export const TasksView: React.FC<TasksViewProps> = ({
     }
   };
 
-  const handleTick = async () => {
-    setTickBusy(true);
-    setTickNotice(null);
+  const openEditModal = (task: Task) => {
+    const parts = isoToDateAndTimeInputs(task.due_time);
+    setEditError(null);
+    setEditing({
+      id: task.id,
+      title: task.title,
+      notes: task.notes || '',
+      date: parts.date,
+      time: parts.time,
+      repeat_interval_minutes: task.repeat_interval_minutes || 10,
+      priority: task.priority,
+      escalation_enabled: task.escalation_enabled,
+    });
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    if (!editing.title.trim()) {
+      setEditError('Please enter a reminder title.');
+      return;
+    }
+    if (!editing.date || !editing.time) {
+      setEditError('Please select both a date and a time.');
+      return;
+    }
+    setEditSaving(true);
+    setEditError(null);
     try {
-      const msg = await onRunSchedulerTick();
-      if (msg) setTickNotice(msg);
+      await onUpdateTask(editing.id, {
+        title: editing.title.trim(),
+        notes: editing.notes.trim(),
+        due_time: dateAndTimeToKolkataIso(editing.date, editing.time),
+        repeat_interval_minutes: Math.max(1, Math.min(1440, editing.repeat_interval_minutes || 10)),
+        priority: editing.priority,
+        escalation_enabled: editing.escalation_enabled,
+      });
+      setEditing(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Could not update reminder.');
     } finally {
-      setTickBusy(false);
+      setEditSaving(false);
     }
   };
 
@@ -102,29 +163,22 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-              Active Reminders
+              Your Reminders
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Persistent escalation driven by <code className="font-mono text-xs">/api/tick</code> until acknowledged.
+              Anthony-ai keeps following up until you mark a reminder done.
             </p>
           </div>
 
           <button
             type="button"
-            onClick={handleTick}
-            disabled={tickBusy}
-            className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 disabled:opacity-50 transition whitespace-nowrap shrink-0"
+            onClick={onOpenQuickAdd}
+            className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-orange-600 text-white text-xs font-semibold hover:bg-orange-500 active:scale-[0.98] transition whitespace-nowrap shrink-0 md:hidden"
           >
-            <BellRing className="w-4 h-4 text-orange-600 dark:text-orange-400" />
-            <span>{tickBusy ? 'Checking...' : 'Run Tick Now'}</span>
+            <Plus className="w-4 h-4" />
+            <span>New</span>
           </button>
         </div>
-
-        {tickNotice && (
-          <p role="status" className="text-xs font-mono text-slate-600 dark:text-slate-300">
-            {tickNotice}
-          </p>
-        )}
 
         <div
           role="tablist"
@@ -158,15 +212,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
         {loading ? (
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-            Loading reminders...
+            Loading your reminders...
           </div>
         ) : filteredTasks.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-8 text-center space-y-4">
             <p className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              No reminders in {filter.toLowerCase()}
+              No {filter === 'ALL' ? '' : `${filter.toLowerCase()} `}reminders yet
             </p>
             <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-              Use Quick Add AI to turn casual phrases or voice notes into persistent multi-channel reminders.
+              Add a reminder by typing something simple like &ldquo;Call mom tomorrow at 6 PM&rdquo; and Anthony-ai will take care of the rest.
             </p>
             <button
               type="button"
@@ -174,12 +228,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
               className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-orange-600 text-white text-sm font-semibold hover:bg-orange-500 transition whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
-              <span>Add Task with AI</span>
+              <span>Add a Reminder</span>
             </button>
           </div>
         ) : (
           <div className="space-y-3" data-testid="tasks-list">
             {filteredTasks.map((task) => {
+              const alarmLabel = formatAlarmLabel(
+                task.due_time,
+                task.status,
+                task.snoozed_until,
+                now,
+              );
               const countdown = formatCountdown(
                 task.due_time,
                 task.status,
@@ -195,7 +255,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   data-testid={`task-card-${task.id}`}
                   className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-4 sm:p-5 space-y-4 transition-colors"
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1.5">
                       <h2
                         className={`text-base sm:text-lg font-semibold leading-snug ${
@@ -208,29 +268,34 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       </h2>
 
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200">
+                          <Clock className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
+                          <span>{alarmLabel}</span>
+                        </span>
+                        {task.status !== 'DONE' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className={
+                                isOverdue
+                                  ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                                  : 'text-slate-600 dark:text-slate-300'
+                              }
+                            >
+                              {countdown}
+                            </span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
                         <span className={PRIORITY_TEXT_STYLE[task.priority]}>
-                          {task.priority}
+                          {PRIORITY_LABELS[task.priority]}
                         </span>
-                        <span aria-hidden="true">·</span>
-                        <span
-                          className={`font-mono ${
-                            isOverdue
-                              ? 'text-rose-600 dark:text-rose-400 font-semibold'
-                              : 'text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          {countdown}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">
-                          Every {task.repeat_interval_minutes}m
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {task.escalation_enabled
-                            ? STEP_LABELS[task.current_escalation_step] || 'Escalation active'
-                            : 'Single alert'}
-                        </span>
+                        {task.escalation_enabled && task.current_escalation_step > 0 && task.status !== 'DONE' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{STEP_LABELS[task.current_escalation_step]}</span>
+                          </>
+                        )}
                       </div>
 
                       {task.notes && (
@@ -240,15 +305,26 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      aria-label={`Delete ${task.title}`}
-                      disabled={isBusy}
-                      onClick={() => handleAction(task.id, () => onDelete(task.id))}
-                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`Edit ${task.title}`}
+                        disabled={isBusy}
+                        onClick={() => openEditModal(task)}
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${task.title}`}
+                        disabled={isBusy}
+                        onClick={() => handleAction(task.id, () => onDelete(task.id))}
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
 
                   {task.escalation_enabled && task.status !== 'DONE' && (
@@ -257,22 +333,19 @@ export const TasksView: React.FC<TasksViewProps> = ({
                         {
                           step: 1,
                           label: 'WhatsApp',
-                          sub: `T+${profile.step1_delay_min}m`,
                           Icon: MessageSquare,
                         },
                         {
                           step: 2,
-                          label: 'Telegram',
-                          sub: `T+${profile.step2_delay_min}m`,
+                          label: 'Voice Call',
                           Icon: PhoneCall,
                         },
                         {
                           step: 3,
-                          label: 'ntfy.sh',
-                          sub: `T+${profile.step3_delay_min}m`,
+                          label: 'Backup Alarm',
                           Icon: Siren,
                         },
-                      ].map(({ step, label, sub, Icon }) => {
+                      ].map(({ step, label, Icon }) => {
                         const reached = task.current_escalation_step >= step;
                         const active = task.current_escalation_step === step;
                         return (
@@ -286,12 +359,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
                                   : 'border-slate-200/80 dark:border-slate-800 text-slate-400 dark:text-slate-500'
                             }`}
                           >
-                            <div className="flex items-center gap-1 sm:gap-1.5 font-semibold whitespace-nowrap">
+                            <div className="flex items-center gap-1 sm:gap-1.5 font-semibold whitespace-nowrap truncate">
                               <Icon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                              <span>{label}</span>
+                              <span className="truncate">{label}</span>
                             </div>
-                            <div className="mt-0.5 font-mono text-[11px] opacity-80">
-                              {active ? 'Active' : reached ? 'Sent' : sub}
+                            <div className="mt-0.5 text-[11px] opacity-80">
+                              {active ? 'Active' : reached ? 'Sent' : `Step ${step}`}
                             </div>
                           </div>
                         );
@@ -299,7 +372,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
                     {task.status !== 'DONE' && (
                       <button
                         type="button"
@@ -320,9 +393,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           <span>Snooze</span>
                         </span>
                         {[
-                          { label: '+10m', mins: 10 },
-                          { label: '+30m', mins: 30 },
-                          { label: '+1h', mins: 60 },
+                          { label: '10m', mins: 10 },
+                          { label: '30m', mins: 30 },
+                          { label: '1h', mins: 60 },
                         ].map((opt) => (
                           <button
                             key={opt.mins}
@@ -330,7 +403,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                             aria-label={`Snooze ${task.title} ${opt.label}`}
                             disabled={isBusy}
                             onClick={() => handleAction(task.id, () => onSnooze(task.id, opt.mins))}
-                            className="min-h-[44px] px-2.5 text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-50 transition whitespace-nowrap"
+                            className="min-h-[44px] px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-50 transition whitespace-nowrap"
                           >
                             {opt.label}
                           </button>
@@ -340,13 +413,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
                     <button
                       type="button"
-                      aria-label={`Trigger test alert for ${task.title}`}
+                      aria-label={`Send reminder alert now for ${task.title}`}
                       disabled={isBusy}
                       onClick={() => handleAction(task.id, () => onTriggerAlert(task.id))}
                       className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl border border-orange-500/40 text-orange-700 dark:text-orange-300 bg-orange-500/5 hover:bg-orange-500/15 text-xs font-semibold disabled:opacity-50 transition whitespace-nowrap shrink-0 w-full sm:w-auto sm:ml-auto"
                     >
                       <BellRing className="w-4 h-4" />
-                      <span>Test Alert</span>
+                      <span>Remind Now</span>
                     </button>
                   </div>
                 </article>
@@ -359,10 +432,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
       <aside className="lg:col-span-4 space-y-4">
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-5 space-y-4">
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            Escalation Protocol
+            How Anthony-ai Reminds You
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Triggered by <code className="font-mono">cron-job.org</code> hitting <code className="font-mono">/api/tick</code> every minute until acknowledged.
+            When a reminder is due, we gently follow up across your chosen channels until you reply &ldquo;done&rdquo;.
           </p>
 
           <ol className="space-y-3 pt-1">
@@ -374,8 +447,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   1. WhatsApp Message
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
-                  T+{profile.step1_delay_min}m · {profile.whatsapp_number || 'Not set'}
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {profile.whatsapp_number || 'Add number in Settings'}
                 </p>
               </div>
             </li>
@@ -386,10 +459,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  2. Telegram VoIP TTS Call
+                  2. Telegram Voice Call
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
-                  T+{profile.step2_delay_min}m · {profile.telegram_enabled ? profile.telegram_user || 'Not set' : 'Disabled'}
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {profile.telegram_enabled
+                    ? profile.telegram_user || 'Add username in Settings'
+                    : 'Paused'}
                 </p>
               </div>
             </li>
@@ -400,10 +475,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  3. ntfy.sh + MacroDroid Alarm
+                  3. Urgent Backup Alarm
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
-                  T+{profile.step3_delay_min}m · {profile.ntfy_enabled ? profile.ntfy_topic || 'Not set' : 'Disabled'}
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {profile.ntfy_enabled && profile.ntfy_topic ? 'Ready' : 'Optional backup'}
                 </p>
               </div>
             </li>
@@ -415,10 +490,201 @@ export const TasksView: React.FC<TasksViewProps> = ({
             className="w-full min-h-[44px] rounded-xl bg-orange-600 text-white text-sm font-semibold hover:bg-orange-500 active:scale-[0.98] transition flex items-center justify-center gap-2"
           >
             <Plus className="w-4 h-4" />
-            <span>New AI Reminder</span>
+            <span>New Reminder</span>
           </button>
         </div>
       </aside>
+
+      {/* Edit Reminder Modal */}
+      {editing && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-task-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+        >
+          <form
+            onSubmit={handleSaveEdit}
+            data-testid="edit-task-modal"
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-5 sm:p-6 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2
+                id="edit-task-title"
+                className="text-lg font-semibold text-slate-900 dark:text-slate-50"
+              >
+                Edit Reminder
+              </h2>
+              <button
+                type="button"
+                aria-label="Close edit dialog"
+                onClick={() => setEditing(null)}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="edit-title"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+              >
+                Reminder Title
+              </label>
+              <input
+                id="edit-title"
+                type="text"
+                required
+                value={editing.title}
+                onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="edit-notes"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+              >
+                Notes (Optional)
+              </label>
+              <input
+                id="edit-notes"
+                type="text"
+                value={editing.notes}
+                onChange={(e) => setEditing({ ...editing, notes: e.target.value })}
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="edit-date"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
+                  <span>Date</span>
+                </label>
+                <input
+                  id="edit-date"
+                  type="date"
+                  required
+                  value={editing.date}
+                  onChange={(e) => setEditing({ ...editing, date: e.target.value })}
+                  className="w-full min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-time"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  <Clock className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
+                  <span>Time</span>
+                </label>
+                <input
+                  id="edit-time"
+                  type="time"
+                  required
+                  value={editing.time}
+                  onChange={(e) => setEditing({ ...editing, time: e.target.value })}
+                  className="w-full min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="edit-repeat"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Repeat Every (min)
+                </label>
+                <input
+                  id="edit-repeat"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  value={editing.repeat_interval_minutes}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      repeat_interval_minutes: Math.max(1, Number(e.target.value) || 10),
+                    })
+                  }
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-priority"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Priority
+                </label>
+                <select
+                  id="edit-priority"
+                  value={editing.priority}
+                  onChange={(e) =>
+                    setEditing({ ...editing, priority: e.target.value as Priority })
+                  }
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="LOW">Low</option>
+                  <option value="MEDIUM">Medium</option>
+                  <option value="HIGH">High</option>
+                  <option value="CRITICAL">Urgent</option>
+                </select>
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between gap-3 pt-1 min-h-[44px] cursor-pointer">
+              <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                Keep reminding me until I reply Done
+              </span>
+              <input
+                type="checkbox"
+                checked={editing.escalation_enabled}
+                onChange={(e) =>
+                  setEditing({ ...editing, escalation_enabled: e.target.checked })
+                }
+                className="w-5 h-5 accent-orange-600 rounded"
+              />
+            </label>
+
+            {editError && (
+              <p
+                role="alert"
+                className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+              >
+                {editError}
+              </p>
+            )}
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="flex-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={editSaving}
+                className="flex-1 min-h-[44px] rounded-xl bg-orange-600 text-white text-sm font-semibold hover:bg-orange-500 disabled:opacity-50 transition"
+              >
+                {editSaving ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

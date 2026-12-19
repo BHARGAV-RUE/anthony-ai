@@ -1,4 +1,4 @@
-# NagMind — Multi-User Persistent AI Task Reminder PWA
+# Anthony-ai — Multi-User Persistent AI Task Reminder PWA
 
 Mobile-first multi-user personal AI task reminder PWA built with **Next.js (App Router, TypeScript)**, **Supabase Auth + PostgreSQL (RLS)**, **Vercel (Hobby Plan)**, and **`cron-job.org`**.
 

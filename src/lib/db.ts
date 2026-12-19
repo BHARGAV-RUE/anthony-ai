@@ -25,7 +25,7 @@ interface MultiUserMockStore {
   logs: EscalationLog[];
 }
 
-const DATA_FILE = path.join('/tmp', 'nagmind-next-store-v2.json');
+const DATA_FILE = path.join('/tmp', 'anthony-ai-next-store-v3.json');
 
 export function isSupabaseConfigured(): boolean {
   return Boolean(
@@ -75,13 +75,13 @@ function createSeedStore(): MultiUserMockStore {
     users: [
       {
         id: ownerId,
-        email: 'you@nagmind.demo',
+        email: 'you@anthony-ai.demo',
         display_name: 'You (Demo)',
         isQuickDemo: true,
       },
       {
         id: friendId,
-        email: 'aarav@nagmind.demo',
+        email: 'aarav@anthony-ai.demo',
         display_name: 'Aarav (Friend Demo)',
         isQuickDemo: true,
       },
@@ -93,8 +93,8 @@ function createSeedStore(): MultiUserMockStore {
         whatsapp_number: '+919876543210',
         whatsapp_provider: 'meta',
         callmebot_wa_api_key: null,
-        telegram_user: '@nagmind_you',
-        ntfy_topic: 'nagmind-you-alerts',
+        telegram_user: '@anthony_you',
+        ntfy_topic: 'anthony-you-alerts',
         whatsapp_enabled: true,
         telegram_enabled: true,
         ntfy_enabled: true,
@@ -110,7 +110,7 @@ function createSeedStore(): MultiUserMockStore {
         whatsapp_provider: 'meta',
         callmebot_wa_api_key: null,
         telegram_user: '@aarav_demo',
-        ntfy_topic: 'nagmind-aarav-alarm',
+        ntfy_topic: 'anthony-aarav-alarm',
         whatsapp_enabled: true,
         telegram_enabled: true,
         ntfy_enabled: true,
@@ -212,8 +212,8 @@ function createSeedStore(): MultiUserMockStore {
         channel: 'WHATSAPP_META',
         status: 'MOCKED',
         payload_summary:
-          'Meta Cloud API -> +919876543210: [NagMind Step 1 | CRITICAL] Submit Distributed Systems Assignment PDF.',
-        response_snippet: 'Mock Mode: Shared Meta WhatsApp Gateway keys missing on server.',
+          'WhatsApp -> +919876543210: [Anthony-ai | CRITICAL] Submit Distributed Systems Assignment PDF.',
+        response_snippet: 'Preview mode: waiting for WhatsApp setup.',
         created_at: minsFromNow(-12),
       },
       {
@@ -225,8 +225,8 @@ function createSeedStore(): MultiUserMockStore {
         channel: 'TELEGRAM_CALLMEBOT',
         status: 'MOCKED',
         payload_summary:
-          'Telegram VoIP TTS call -> @nagmind_you: "Urgent NagMind reminder. Step 2. Submit Distributed Systems Assignment PDF."',
-        response_snippet: 'Preview/Demo mode: external CallMeBot call simulated.',
+          'Telegram Voice Call -> @anthony_you: "Urgent Anthony-ai reminder. Submit Distributed Systems Assignment PDF."',
+        response_snippet: 'Preview mode: voice call simulated.',
         created_at: minsFromNow(-2),
       },
       {
@@ -237,8 +237,8 @@ function createSeedStore(): MultiUserMockStore {
         step_number: 1,
         channel: 'WHATSAPP_META',
         status: 'MOCKED',
-        payload_summary: 'Meta Cloud API -> +919876543210: Review Vercel & Supabase RLS policies',
-        response_snippet: 'User snoozed task for 30 minutes.',
+        payload_summary: 'WhatsApp -> +919876543210: Review Vercel & Supabase RLS policies',
+        response_snippet: 'Snoozed for 30 minutes.',
         created_at: minsFromNow(-12),
       },
       {
@@ -250,23 +250,23 @@ function createSeedStore(): MultiUserMockStore {
         channel: 'WHATSAPP_META',
         status: 'MOCKED',
         payload_summary:
-          'Meta Cloud API -> +919988776655: [NagMind Step 1 | HIGH] Pay monthly hostel electricity bill.',
-        response_snippet: 'Mock Mode: Shared Meta WhatsApp Gateway keys missing on server.',
+          'WhatsApp -> +919988776655: [Anthony-ai | HIGH] Pay monthly hostel electricity bill.',
+        response_snippet: 'Preview mode: waiting for WhatsApp setup.',
         created_at: minsFromNow(-5),
       },
     ],
   };
 }
 
-const globalForStore = globalThis as unknown as { __nagmindMultiStore?: MultiUserMockStore };
+const globalForStore = globalThis as unknown as { __anthonyMultiStore?: MultiUserMockStore };
 
 function loadMockStore(): MultiUserMockStore {
-  if (globalForStore.__nagmindMultiStore) return globalForStore.__nagmindMultiStore;
+  if (globalForStore.__anthonyMultiStore) return globalForStore.__anthonyMultiStore;
   try {
     if (fs.existsSync(DATA_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8')) as MultiUserMockStore;
       if (parsed && Array.isArray(parsed.users) && parsed.profiles) {
-        globalForStore.__nagmindMultiStore = parsed;
+        globalForStore.__anthonyMultiStore = parsed;
         return parsed;
       }
     }
@@ -274,13 +274,13 @@ function loadMockStore(): MultiUserMockStore {
     // ignore read errors
   }
   const seed = createSeedStore();
-  globalForStore.__nagmindMultiStore = seed;
+  globalForStore.__anthonyMultiStore = seed;
   saveMockStore(seed);
   return seed;
 }
 
 function saveMockStore(store: MultiUserMockStore): void {
-  globalForStore.__nagmindMultiStore = store;
+  globalForStore.__anthonyMultiStore = store;
   try {
     fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2), 'utf-8');
   } catch {

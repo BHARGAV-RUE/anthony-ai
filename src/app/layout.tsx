@@ -23,23 +23,23 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'NagMind — Persistent AI Task Reminder',
+  title: 'Anthony-ai — Smart Reminders & Alerts',
   description:
-    'Mobile-first personal AI task reminder PWA with multi-step escalation across WhatsApp, Telegram VoIP, and ntfy.sh.',
+    'Simple, persistent reminders that message and call you via WhatsApp, Telegram, and urgent backup alarms until it is done.',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'NagMind',
+    title: 'Anthony-ai',
   },
   icons: {
     icon: '/icon.svg',
     apple: '/apple-touch-icon.png',
   },
   openGraph: {
-    title: 'NagMind — Persistent AI Task Reminder',
+    title: 'Anthony-ai — Smart Reminders & Alerts',
     description:
-      'Mobile-first personal AI task reminder PWA with multi-step escalation across WhatsApp, Telegram VoIP, and ntfy.sh.',
+      'Simple, persistent reminders that message and call you via WhatsApp, Telegram, and urgent backup alarms until it is done.',
     type: 'website',
   },
 };

@@ -28,8 +28,8 @@ export async function POST(req: Request) {
     if (!apiKey) {
       const parsed = parseTaskFallback(prompt, now);
       return NextResponse.json({
-        mode: 'MOCKED',
-        notice: 'GEMINI_API_KEY is missing — parsed locally in Mock Mode.',
+        mode: 'LOCAL',
+        notice: 'Filled in automatically for you.',
         parsed,
       });
     }
@@ -111,8 +111,8 @@ export async function POST(req: Request) {
     };
 
     return NextResponse.json({
-      mode: 'GEMINI',
-      notice: 'Parsed with Gemini (gemini-4-hydrogen).',
+      mode: 'AI',
+      notice: 'Filled in automatically with AI. Review the date and time before saving.',
       parsed,
     });
   } catch (err) {

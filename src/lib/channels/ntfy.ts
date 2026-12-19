@@ -47,8 +47,8 @@ export class NtfyChannel implements NotificationChannel {
         headers: {
           Title: `URGENT: ${task.title.slice(0, 60)}`,
           Priority: 'urgent',
-          Tags: 'rotating_light,alarm_clock,nagmind',
-          'X-NagMind-Keyword': 'URGENT',
+          Tags: 'rotating_light,alarm_clock,anthony-ai',
+          'X-Anthony-Keyword': 'URGENT',
         },
         body,
         signal: AbortSignal.timeout(12_000),

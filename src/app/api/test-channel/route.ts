@@ -25,7 +25,7 @@ export async function POST(req: Request) {
     const syntheticTask: Task = {
       id: 0,
       user_id: user.id,
-      title: 'NagMind Channel Test Ping',
+      title: 'Anthony-ai Test Reminder',
       notes: 'Verifying personal notification channel.',
       due_time: nowIso,
       repeat_interval_minutes: 10,

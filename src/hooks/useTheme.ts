@@ -8,11 +8,15 @@ export function useTheme() {
   const [theme, setTheme] = useState<ThemeMode>('light');
 
   useEffect(() => {
-    const saved = window.localStorage.getItem('nagmind-theme');
-    if (saved === 'light' || saved === 'dark') {
-      setTheme(saved);
-    } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      setTheme('dark');
+    try {
+      const saved = window.localStorage.getItem('anthony-ai-theme');
+      if (saved === 'light' || saved === 'dark') {
+        setTheme(saved);
+      } else if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+        setTheme('dark');
+      }
+    } catch {
+      // Ignore storage access errors in restricted iframes
     }
   }, []);
 
@@ -23,7 +27,11 @@ export function useTheme() {
     } else {
       root.classList.remove('dark');
     }
-    window.localStorage.setItem('nagmind-theme', theme);
+    try {
+      window.localStorage.setItem('anthony-ai-theme', theme);
+    } catch {
+      // Ignore storage access errors in restricted iframes
+    }
   }, [theme]);
 
   const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));

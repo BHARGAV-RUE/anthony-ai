@@ -53,9 +53,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       if (supabaseAuthEnabled) {
         const sb = getSupabaseBrowserClient(supabaseRuntimeConfig);
         if (!sb) {
-          setErrorMsg(
-            'Supabase client configuration is missing or invalid. Check NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.',
-          );
+          setErrorMsg('Sign-in is temporarily unavailable. Please try again in a moment.');
           return;
         }
 
@@ -135,9 +133,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         return;
       }
 
-      setErrorMsg('Supabase Auth environment variables are incomplete.');
+      setErrorMsg('Sign-in service is not ready yet. Please try again shortly.');
     } catch {
-      setErrorMsg('Unable to reach authentication service.');
+      setErrorMsg('Unable to reach the sign-in service.');
     } finally {
       setBusy(false);
     }
@@ -168,7 +166,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <header className="h-16 px-4 sm:px-6 max-w-5xl w-full mx-auto flex items-center justify-between">
         <div className="inline-flex items-center gap-2 text-lg font-bold tracking-tight whitespace-nowrap shrink-0">
           <Bell className="w-5 h-5 text-orange-600 dark:text-orange-400" />
-          <span>NagMind</span>
+          <span>Anthony-ai</span>
         </div>
 
         <button
@@ -185,10 +183,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         <div className="w-full max-w-md space-y-5">
           <div className="space-y-1.5 text-center sm:text-left">
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-              {mode === 'login' ? 'Sign in to NagMind' : 'Create your NagMind account'}
+              {mode === 'login' ? 'Sign in to Anthony-ai' : 'Create your Anthony-ai account'}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Private reminders and personal WhatsApp, Telegram, and ntfy escalation channels per user.
+              Smart reminders that message and call you until it&apos;s done.
             </p>
           </div>
 
@@ -250,14 +248,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     htmlFor="auth-display-name"
                     className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
                   >
-                    Display Name
+                    Your Name
                   </label>
                   <input
                     id="auth-display-name"
                     type="text"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="e.g., Bhargav"
+                    placeholder="e.g., Alex"
                     className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
                   />
                 </div>
@@ -340,7 +338,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-400">
                   <Users className="w-3.5 h-3.5" />
-                  <span>Demo Preview Fallback (Supabase keys not set)</span>
+                  <span>Try with a sample account</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {demoAccounts.map((acc) => (

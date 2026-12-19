@@ -258,6 +258,90 @@ export function formatCountdown(
   return m > 0 ? `Overdue ${h}h ${m}m` : `Overdue ${h}h`;
 }
 
+const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Splits an ISO timestamp into HTML <input type="date"> (YYYY-MM-DD)
+ * and <input type="time"> (HH:mm) values in Asia/Kolkata (+05:30).
+ */
+export function isoToDateAndTimeInputs(
+  iso: string | null | undefined,
+  fallbackDate: Date = new Date(Date.now() + 15 * 60_000),
+): { date: string; time: string } {
+  const parsedMs = iso ? Date.parse(iso) : Number.NaN;
+  const targetMs = Number.isNaN(parsedMs) ? fallbackDate.getTime() : parsedMs;
+  const ist = new Date(targetMs + IST_OFFSET_MS);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    date: `${ist.getUTCFullYear()}-${pad(ist.getUTCMonth() + 1)}-${pad(ist.getUTCDate())}`,
+    time: `${pad(ist.getUTCHours())}:${pad(ist.getUTCMinutes())}`,
+  };
+}
+
+/**
+ * Combines HTML date (YYYY-MM-DD) and time (HH:mm) inputs into an ISO-8601
+ * string with Asia/Kolkata (+05:30) offset suitable for tasks.due_time.
+ */
+export function dateAndTimeToKolkataIso(date: string, time: string): string {
+  const dateMatch = date.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const timeMatch = time.trim().match(/^(\d{2}):(\d{2})/);
+  if (!dateMatch || !timeMatch) {
+    return toKolkataIso(new Date(Date.now() + 15 * 60_000));
+  }
+  const [, year, month, day] = dateMatch;
+  const [, hour, minute] = timeMatch;
+  return `${year}-${month}-${day}T${hour}:${minute}:00+05:30`;
+}
+
+/**
+ * Formats a reminder timestamp like a phone alarm in Asia/Kolkata, e.g.:
+ * "Today · 6:00 PM", "Tomorrow · 9:30 AM", "Mon, Dec 21 · 7:15 AM".
+ */
+export function formatAlarmLabel(
+  dueIso: string,
+  status?: Task['status'],
+  snoozedUntil?: string | null,
+  now: Date = new Date(),
+): string {
+  if (status === 'DONE') return 'Completed';
+  const targetIso = status === 'SNOOZED' && snoozedUntil ? snoozedUntil : dueIso;
+  const targetMs = Date.parse(targetIso);
+  if (Number.isNaN(targetMs)) return 'Scheduled';
+
+  const istTarget = new Date(targetMs + IST_OFFSET_MS);
+  const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+
+  const dayKey = (d: Date) =>
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const diffDays = Math.round((dayKey(istTarget) - dayKey(istNow)) / 86_400_000);
+
+  let dayLabel: string;
+  if (diffDays === 0) {
+    dayLabel = 'Today';
+  } else if (diffDays === 1) {
+    dayLabel = 'Tomorrow';
+  } else if (diffDays === -1) {
+    dayLabel = 'Yesterday';
+  } else {
+    const wd = WEEKDAY_NAMES[istTarget.getUTCDay()];
+    const mo = MONTH_NAMES[istTarget.getUTCMonth()];
+    dayLabel = `${wd}, ${mo} ${istTarget.getUTCDate()}`;
+  }
+
+  const h24 = istTarget.getUTCHours();
+  const m = String(istTarget.getUTCMinutes()).padStart(2, '0');
+  const meridiem = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  const timeLabel = `${h12}:${m} ${meridiem}`;
+
+  if (status === 'SNOOZED') {
+    return `Snoozed · ${dayLabel}, ${timeLabel}`;
+  }
+  return `${dayLabel} · ${timeLabel}`;
+}
+
+
 /**
  * Strips spaces, "+", "-", parentheses, and leading "00" international prefix
  * so "+91 98765-43210" and "00919876543210" both normalize to "919876543210".
