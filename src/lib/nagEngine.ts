@@ -1,4 +1,9 @@
-import type { ParsedTaskInput, Priority, RuntimeSettings, Task } from '../types/nagmind';
+import type {
+  EscalationTimingSettings,
+  ParsedTaskInput,
+  Priority,
+  Task,
+} from '../types/nagmind';
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
@@ -16,25 +21,23 @@ export function toKolkataIso(date: Date): string {
 
 /**
  * Deterministic fallback natural-language parser used when GEMINI_API_KEY is unset
- * (Mock Mode) or offline. Extracts title, cadence, priority, and Asia/Kolkata dueTime.
+ * or offline. Extracts title, cadence, priority, and Asia/Kolkata due_time.
  */
 export function parseTaskFallback(rawText: string, now: Date = new Date()): ParsedTaskInput {
   const text = rawText.trim();
   const lower = text.toLowerCase();
 
-  // Repeat interval: "every 10 minutes", "every 5 min", "every hour"
-  let repeatIntervalMinutes = 10;
+  let repeatInterval = 10;
   const minMatch = lower.match(/every\s+(\d+)\s*(?:min|minute|minutes|m)\b/);
   const hrMatch = lower.match(/every\s+(\d+)\s*(?:hr|hour|hours|h)\b/);
   if (minMatch) {
-    repeatIntervalMinutes = Math.max(1, Math.min(1440, parseInt(minMatch[1], 10)));
+    repeatInterval = Math.max(1, Math.min(1440, parseInt(minMatch[1], 10)));
   } else if (hrMatch) {
-    repeatIntervalMinutes = Math.max(1, Math.min(1440, parseInt(hrMatch[1], 10) * 60));
+    repeatInterval = Math.max(1, Math.min(1440, parseInt(hrMatch[1], 10) * 60));
   } else if (/\bevery\s+hour\b/.test(lower)) {
-    repeatIntervalMinutes = 60;
+    repeatInterval = 60;
   }
 
-  // Priority extraction
   let priority: Priority = 'MEDIUM';
   if (/\b(critical|urgent|emergency|asap|immediately|alarm)\b/.test(lower)) {
     priority = 'CRITICAL';
@@ -44,10 +47,8 @@ export function parseTaskFallback(rawText: string, now: Date = new Date()): Pars
     priority = 'LOW';
   }
 
-  // Escalation flag
   const escalationEnabled = !/\b(no nag|gentle|once only|no escalation)\b/.test(lower);
 
-  // Due time parsing in Asia/Kolkata (+05:30)
   const dueDate = new Date(now.getTime());
   const inMinMatch = lower.match(/\bin\s+(\d+)\s*(?:min|minute|minutes|m)\b/);
   const inHrMatch = lower.match(/\bin\s+(\d+)\s*(?:hr|hour|hours|h)\b/);
@@ -70,16 +71,13 @@ export function parseTaskFallback(rawText: string, now: Date = new Date()): Pars
     if (/\btomorrow\b/.test(lower)) {
       targetIst.setUTCDate(targetIst.getUTCDate() + 1);
     } else if (targetIst.getTime() <= istNow.getTime() && !/\btoday\b/.test(lower)) {
-      // If time already passed today in IST, schedule for tomorrow
       targetIst.setUTCDate(targetIst.getUTCDate() + 1);
     }
     dueDate.setTime(targetIst.getTime() - IST_OFFSET_MS);
   } else {
-    // Default: 15 minutes from now
     dueDate.setTime(now.getTime() + 15 * 60_000);
   }
 
-  // Clean up title by stripping leading trigger clauses
   let title = text
     .replace(/^(nag me|remind me|alert me|ping me)\s*/i, '')
     .replace(/\bevery\s+\d+\s*(?:min|minute|minutes|m|hr|hour|hours|h)\b/gi, '')
@@ -101,10 +99,10 @@ export function parseTaskFallback(rawText: string, now: Date = new Date()): Pars
   return {
     title,
     notes: text !== title ? `Parsed from: "${text}"` : '',
-    dueTime: toKolkataIso(dueDate),
-    repeatIntervalMinutes,
+    due_time: toKolkataIso(dueDate),
+    repeat_interval_minutes: repeatInterval,
     priority,
-    escalationEnabled,
+    escalation_enabled: escalationEnabled,
   };
 }
 
@@ -117,46 +115,43 @@ export interface EscalationDecision {
 
 /**
  * Evaluates whether a task should trigger an escalation step at `now`.
- * Step 1: WhatsApp (T + step1DelayMinutes)
- * Step 2: Telegram VoIP Call (T + step2DelayMinutes)
- * Step 3: ntfy.sh Urgent Alarm (T + step3DelayMinutes, then repeats at repeatIntervalMinutes)
+ * Step 1: WhatsApp (T + step1_delay_min)
+ * Step 2: Telegram VoIP Call (T + step2_delay_min)
+ * Step 3: ntfy.sh Urgent Alarm (T + step3_delay_min, then repeats every repeat_interval_minutes)
  */
 export function evaluateEscalationStep(
   task: Task,
   now: Date,
-  settings: RuntimeSettings,
+  settings: EscalationTimingSettings,
 ): EscalationDecision | null {
   if (task.status === 'DONE') return null;
 
-  const dueMs = new Date(task.dueTime).getTime();
+  const dueMs = new Date(task.due_time).getTime();
   const nowMs = now.getTime();
   if (Number.isNaN(dueMs)) return null;
 
-  // Check snooze expiry
   if (task.status === 'SNOOZED') {
-    if (!task.snoozedUntil) return null;
-    const snoozeMs = new Date(task.snoozedUntil).getTime();
+    if (!task.snoozed_until) return null;
+    const snoozeMs = new Date(task.snoozed_until).getTime();
     if (nowMs < snoozeMs) return null;
   }
 
-  // Not yet due
   const effectiveStartMs =
-    task.status === 'SNOOZED' && task.snoozedUntil
-      ? new Date(task.snoozedUntil).getTime()
+    task.status === 'SNOOZED' && task.snoozed_until
+      ? new Date(task.snoozed_until).getTime()
       : dueMs;
 
   if (nowMs < effectiveStartMs) return null;
 
   const minutesOverdue = (nowMs - effectiveStartMs) / 60_000;
 
-  // Determine target step from elapsed time
   let targetStep: 1 | 2 | 3 = 1;
-  if (task.escalationEnabled) {
-    if (minutesOverdue >= settings.step3DelayMinutes) {
+  if (task.escalation_enabled) {
+    if (minutesOverdue >= settings.step3_delay_min) {
       targetStep = 3;
-    } else if (minutesOverdue >= settings.step2DelayMinutes) {
+    } else if (minutesOverdue >= settings.step2_delay_min) {
       targetStep = 2;
-    } else if (minutesOverdue >= settings.step1DelayMinutes) {
+    } else if (minutesOverdue >= settings.step1_delay_min) {
       targetStep = 1;
     } else {
       return null;
@@ -165,16 +160,15 @@ export function evaluateEscalationStep(
     targetStep = 1;
   }
 
-  // Avoid firing twice inside repeatIntervalMinutes unless escalating to a higher step
-  if (task.lastEscalatedAt) {
-    const lastMs = new Date(task.lastEscalatedAt).getTime();
+  if (task.last_escalated_at) {
+    const lastMs = new Date(task.last_escalated_at).getTime();
     const minsSinceLast = (nowMs - lastMs) / 60_000;
-    const isSteppingUp = targetStep > task.currentEscalationStep;
-    const repeatCadence = Math.max(1, task.repeatIntervalMinutes || 10);
+    const isSteppingUp = targetStep > task.current_escalation_step;
+    const repeatCadence = Math.max(1, task.repeat_interval_minutes || 10);
     if (!isSteppingUp && minsSinceLast < repeatCadence) {
       return null;
     }
-    if (!task.escalationEnabled && task.currentEscalationStep >= 1) {
+    if (!task.escalation_enabled && task.current_escalation_step >= 1) {
       return null;
     }
   }
@@ -190,7 +184,7 @@ export function evaluateEscalationStep(
     nextStep: targetStep,
     channelKind: channelMap[targetStep],
     reason:
-      targetStep > task.currentEscalationStep
+      targetStep > task.current_escalation_step
         ? `Escalated to Step ${targetStep}`
         : `Persistent nag repeat at Step ${targetStep}`,
   };
@@ -202,22 +196,25 @@ export type ReplyCommand =
   | { action: 'UNKNOWN' };
 
 /**
- * Parses incoming WhatsApp reply commands like "done", "done 12", "snooze 15", "snooze 1h".
+ * Parses incoming WhatsApp reply commands: "done", "ok", "stop", "snooze 15", "snooze 1h".
  */
 export function parseReplyCommand(raw: string): ReplyCommand {
   const clean = raw.trim().toLowerCase();
   if (!clean) return { action: 'UNKNOWN' };
 
-  const doneMatch = clean.match(/^(?:done|complete|finished|ok|ack)(?:\s+#?(\d+))?$/);
+  const doneMatch = clean.match(/^(?:done|complete|finished|ok|stop|ack)(?:\s+#?(\d+))?$/);
   if (doneMatch) {
     return {
       action: 'DONE',
       taskId: doneMatch[1] ? parseInt(doneMatch[1], 10) : undefined,
     };
   }
+  if (/\b(done|stop)\b/.test(clean) && !/\bsnooze\b/.test(clean)) {
+    return { action: 'DONE' };
+  }
 
   const snoozeMatch = clean.match(
-    /^(?:snooze|later|wait)(?:\s+(\d+)\s*(m|min|mins|minutes|h|hr|hrs|hours)?)?(?:\s+#?(\d+))?$/,
+    /\b(?:snooze|later|wait)(?:\s+(\d+)\s*(m|min|mins|minutes|h|hr|hrs|hours)?)?(?:\s+#?(\d+))?\b/,
   );
   if (snoozeMatch) {
     const qty = snoozeMatch[1] ? parseInt(snoozeMatch[1], 10) : 10;
@@ -233,9 +230,6 @@ export function parseReplyCommand(raw: string): ReplyCommand {
   return { action: 'UNKNOWN' };
 }
 
-/**
- * Formats relative countdown or overdue time for task cards.
- */
 export function formatCountdown(
   dueIso: string,
   status: Task['status'],
@@ -263,3 +257,117 @@ export function formatCountdown(
   const m = overdue % 60;
   return m > 0 ? `Overdue ${h}h ${m}m` : `Overdue ${h}h`;
 }
+
+/**
+ * Strips spaces, "+", "-", parentheses, and leading "00" international prefix
+ * so "+91 98765-43210" and "00919876543210" both normalize to "919876543210".
+ */
+export function normalizePhone(raw: string | null | undefined): string {
+  const digits = (raw || '').replace(/\D/g, '');
+  return digits.replace(/^00+/, '');
+}
+
+/**
+ * Normalizes a WhatsApp number for saving in user_profiles: strips spaces,
+ * hyphens, and parentheses while preserving a single leading "+" if provided.
+ */
+export function normalizePhoneForStorage(raw: string | null | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const hasPlus = trimmed.startsWith('+');
+  const digits = normalizePhone(trimmed);
+  if (!digits) return '';
+  return hasPlus ? `+${digits}` : digits;
+}
+
+/**
+ * Matches two phone numbers safely even if one omits "+", spaces, hyphens, or leading country code.
+ */
+export function phonesMatch(a: string | null | undefined, b: string | null | undefined): boolean {
+  const na = normalizePhone(a);
+  const nb = normalizePhone(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (na.length >= 10 && nb.length >= 10) {
+    return na.slice(-10) === nb.slice(-10);
+  }
+  return false;
+}
+
+/**
+ * Strips extra leading "@" characters and returns "@username" (or "" if blank),
+ * so both "bhargav_k9" and "@bhargav_k9" normalize identically.
+ */
+export function normalizeTelegramUser(raw: string | null | undefined): string {
+  const bare = (raw || '').trim().replace(/^@+/, '').trim();
+  if (!bare) return '';
+  return `@${bare}`;
+}
+
+/**
+ * Builds the exact CallMeBot Telegram VoIP call URL:
+ * https://api.callmebot.com/start.php?user=@<username>&text=<encoded_reminder_text>
+ */
+export function buildTelegramCallUrl(rawUser: string | null | undefined, text: string): string {
+  const bare = (rawUser || '').trim().replace(/^@+/, '').trim();
+  if (!bare) return '';
+  return `https://api.callmebot.com/start.php?user=@${encodeURIComponent(bare)}&text=${encodeURIComponent(text)}`;
+}
+
+/**
+ * Normalizes an ntfy topic name by trimming whitespace and stripping leading/trailing slashes.
+ */
+export function normalizeNtfyTopic(raw: string | null | undefined): string {
+  return (raw || '').trim().replace(/^\/+|\/+$/g, '').trim();
+}
+
+/**
+ * Extracts a clean, concise human-readable message from provider HTTP responses
+ * (Meta Graph JSON, ntfy JSON, or CallMeBot HTML/plain text).
+ */
+export function parseChannelResponseSnippet(rawText: string, maxLen = 240): string {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed) return 'Empty response from provider.';
+
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const json = JSON.parse(trimmed) as {
+        error?: string | { message?: string; code?: number };
+        message?: string;
+        id?: string;
+        messages?: Array<{ id?: string }>;
+      };
+      if (json.error) {
+        if (typeof json.error === 'string') return json.error.slice(0, maxLen);
+        if (json.error.message) {
+          const codeSuffix = json.error.code ? ` (code ${json.error.code})` : '';
+          return `${json.error.message}${codeSuffix}`.slice(0, maxLen);
+        }
+      }
+      if (Array.isArray(json.messages) && json.messages[0]?.id) {
+        return `Message accepted by Meta (id: ${json.messages[0].id})`.slice(0, maxLen);
+      }
+      if (json.id && json.message) {
+        return `Published (id: ${json.id}) — ${json.message}`.slice(0, maxLen);
+      }
+      if (json.id) {
+        return `Accepted (id: ${json.id})`.slice(0, maxLen);
+      }
+    } catch {
+      // Fall through to plain text stripping
+    }
+  }
+
+  return trimmed
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+

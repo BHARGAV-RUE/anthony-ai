@@ -1,9 +1,16 @@
-import React, { useState } from 'react';
-import { Sparkles, Check, AlertCircle } from 'lucide-react';
-import { parseTaskFallback, toKolkataIso } from '../lib/nagEngine';
-import type { ParsedTaskInput, Priority } from '../types/nagmind';
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { Sparkles, Check, AlertCircle, Mic, MicOff } from 'lucide-react';
+import { parseTaskFallback, toKolkataIso } from '@/lib/nagEngine';
+import type { ParsedTaskInput, Priority } from '@/types/nagmind';
 
 interface QuickAddViewProps {
+  onParseTask: (text: string) => Promise<{
+    mode: string;
+    notice?: string;
+    parsed: ParsedTaskInput;
+  }>;
   onCreateTask: (input: ParsedTaskInput) => Promise<void>;
   onSavedNavigate: () => void;
 }
@@ -14,7 +21,19 @@ const EXAMPLE_PHRASES = [
   'Every 30 minutes remind me to drink water starting at 4 PM',
 ];
 
+interface SpeechRecognitionInstance {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
 export const QuickAddView: React.FC<QuickAddViewProps> = ({
+  onParseTask,
   onCreateTask,
   onSavedNavigate,
 }) => {
@@ -23,16 +42,54 @@ export const QuickAddView: React.FC<QuickAddViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [parseNotice, setParseNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [speechSupported, setSpeechSupported] = useState(false);
+  const [listening, setListening] = useState(false);
 
   const [draft, setDraft] = useState<ParsedTaskInput>({
     title: '',
     notes: '',
-    dueTime: toKolkataIso(new Date(Date.now() + 15 * 60_000)),
-    repeatIntervalMinutes: 10,
+    due_time: '',
+    repeat_interval_minutes: 10,
     priority: 'HIGH',
-    escalationEnabled: true,
+    escalation_enabled: true,
   });
   const [hasParsedPreview, setHasParsedPreview] = useState(false);
+
+  useEffect(() => {
+    setDraft((prev) => ({
+      ...prev,
+      due_time: prev.due_time || toKolkataIso(new Date(Date.now() + 15 * 60_000)),
+    }));
+    const win = window as unknown as {
+      SpeechRecognition?: unknown;
+      webkitSpeechRecognition?: unknown;
+    };
+    setSpeechSupported(Boolean(win.SpeechRecognition || win.webkitSpeechRecognition));
+  }, []);
+
+  const handleVoiceInput = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionInstance;
+      webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+    };
+    const Recognition = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!Recognition) return;
+
+    const rec = new Recognition();
+    rec.lang = 'en-IN';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    setListening(true);
+    rec.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript || '';
+      if (transcript) {
+        setNaturalText((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      }
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    rec.start();
+  };
 
   const handleParse = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -45,21 +102,12 @@ export const QuickAddView: React.FC<QuickAddViewProps> = ({
     setParseNotice(null);
     setParsing(true);
     try {
-      const res = await fetch('/api/ai/parse', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: naturalText.trim() }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Failed to parse reminder.');
-        return;
-      }
+      const data = await onParseTask(naturalText.trim());
       setDraft(data.parsed);
       setParseNotice(data.notice || `Parsed (${data.mode})`);
       setHasParsedPreview(true);
-    } catch {
-      setErrorMsg('Could not reach backend parser.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to parse reminder.');
     } finally {
       setParsing(false);
     }
@@ -102,7 +150,7 @@ export const QuickAddView: React.FC<QuickAddViewProps> = ({
             Quick Add with AI
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Describe your reminder naturally. Review and adjust extracted fields before saving.
+            Describe your reminder naturally or dictate by voice. Edit extracted fields before saving.
           </p>
         </div>
 
@@ -110,12 +158,32 @@ export const QuickAddView: React.FC<QuickAddViewProps> = ({
           onSubmit={handleParse}
           className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-4 sm:p-6 space-y-4"
         >
-          <label
-            htmlFor="quick-add-input"
-            className="block text-sm font-semibold text-slate-900 dark:text-slate-100"
-          >
-            What should NagMind remind you about?
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="quick-add-input"
+              className="block text-sm font-semibold text-slate-900 dark:text-slate-100"
+            >
+              What should NagMind remind you about?
+            </label>
+
+            {speechSupported && (
+              <button
+                type="button"
+                onClick={handleVoiceInput}
+                disabled={listening}
+                aria-label="Dictate reminder using microphone"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition whitespace-nowrap"
+              >
+                {listening ? (
+                  <MicOff className="w-4 h-4 text-rose-500" />
+                ) : (
+                  <Mic className="w-4 h-4 text-orange-600 dark:text-orange-400" />
+                )}
+                <span>{listening ? 'Listening...' : 'Voice Input'}</span>
+              </button>
+            )}
+          </div>
+
           <textarea
             id="quick-add-input"
             rows={3}
@@ -196,7 +264,6 @@ export const QuickAddView: React.FC<QuickAddViewProps> = ({
         </form>
       </section>
 
-      {/* Editable Parsed Preview */}
       <section className="lg:col-span-5">
         <form
           onSubmit={handleSave}
@@ -242,7 +309,7 @@ export const QuickAddView: React.FC<QuickAddViewProps> = ({
                 type="text"
                 value={draft.notes}
                 onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
-                placeholder="Optional context or portal link"
+                placeholder="Optional context or link"
                 className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
               />
             </div>
@@ -258,8 +325,8 @@ export const QuickAddView: React.FC<QuickAddViewProps> = ({
                 id="parsed-due"
                 type="text"
                 required
-                value={draft.dueTime}
-                onChange={(e) => setDraft({ ...draft, dueTime: e.target.value })}
+                value={draft.due_time}
+                onChange={(e) => setDraft({ ...draft, due_time: e.target.value })}
                 className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
               />
             </div>
@@ -277,11 +344,11 @@ export const QuickAddView: React.FC<QuickAddViewProps> = ({
                   type="number"
                   min={1}
                   max={1440}
-                  value={draft.repeatIntervalMinutes}
+                  value={draft.repeat_interval_minutes}
                   onChange={(e) =>
                     setDraft({
                       ...draft,
-                      repeatIntervalMinutes: Math.max(1, Number(e.target.value) || 10),
+                      repeat_interval_minutes: Math.max(1, Number(e.target.value) || 10),
                     })
                   }
                   className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
@@ -317,9 +384,9 @@ export const QuickAddView: React.FC<QuickAddViewProps> = ({
               </span>
               <input
                 type="checkbox"
-                checked={draft.escalationEnabled}
+                checked={draft.escalation_enabled}
                 onChange={(e) =>
-                  setDraft({ ...draft, escalationEnabled: e.target.checked })
+                  setDraft({ ...draft, escalation_enabled: e.target.checked })
                 }
                 className="w-5 h-5 accent-orange-600 rounded"
               />

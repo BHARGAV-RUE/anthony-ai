@@ -1,110 +1,120 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildTelegramCallUrl,
   evaluateEscalationStep,
   formatCountdown,
+  normalizeNtfyTopic,
+  normalizePhone,
+  normalizePhoneForStorage,
+  normalizeTelegramUser,
+  parseChannelResponseSnippet,
   parseReplyCommand,
   parseTaskFallback,
+  phonesMatch,
 } from './nagEngine';
-import type { RuntimeSettings, Task } from '../types/nagmind';
+import type { Task, UserProfile } from '../types/nagmind';
 
-const defaultSettings: RuntimeSettings = {
-  whatsappProvider: 'mock',
-  whatsappEnabled: true,
-  telegramEnabled: true,
-  ntfyEnabled: true,
-  step1DelayMinutes: 0,
-  step2DelayMinutes: 10,
-  step3DelayMinutes: 20,
+const defaultProfile: UserProfile = {
+  user_id: 'user-1',
+  display_name: 'Bhargav',
+  whatsapp_number: '+91 9876543210',
+  whatsapp_provider: 'meta',
+  callmebot_wa_api_key: null,
+  telegram_user: '@bhargav',
+  ntfy_topic: 'nagmind-bhargav',
+  whatsapp_enabled: true,
+  telegram_enabled: true,
+  ntfy_enabled: true,
+  step1_delay_min: 0,
+  step2_delay_min: 10,
+  step3_delay_min: 20,
 };
 
 test('parseTaskFallback extracts repeat interval, priority, escalation, and title', () => {
-  const now = new Date('2026-12-18T06:00:00.000Z'); // 11:30 AM IST
+  const now = new Date('2026-12-18T06:00:00.000Z');
   const parsed = parseTaskFallback(
     'Nag me every 10 minutes after 6 PM to submit my assignment until I reply done',
     now,
   );
-  assert.equal(parsed.repeatIntervalMinutes, 10);
+  assert.equal(parsed.repeat_interval_minutes, 10);
   assert.equal(parsed.priority, 'HIGH');
-  assert.equal(parsed.escalationEnabled, true);
+  assert.equal(parsed.escalation_enabled, true);
   assert.match(parsed.title.toLowerCase(), /submit my assignment/);
-  assert.ok(parsed.dueTime.endsWith('+05:30'));
+  assert.ok(parsed.due_time.endsWith('+05:30'));
 });
 
 test('evaluateEscalationStep progresses from Step 1 -> Step 2 -> Step 3 over delays', () => {
   const baseTask: Task = {
     id: 1,
+    user_id: 'user-1',
     title: 'Submit assignment',
     notes: '',
-    dueTime: '2026-12-18T12:30:00.000Z',
-    repeatIntervalMinutes: 10,
+    due_time: '2026-12-18T12:30:00.000Z',
+    repeat_interval_minutes: 10,
     priority: 'HIGH',
-    escalationEnabled: true,
+    escalation_enabled: true,
     status: 'ACTIVE',
-    currentEscalationStep: 0,
-    snoozedUntil: null,
-    lastEscalatedAt: null,
-    createdAt: '2026-12-18T10:00:00.000Z',
-    completedAt: null,
+    current_escalation_step: 0,
+    snoozed_until: null,
+    last_escalated_at: null,
+    created_at: '2026-12-18T10:00:00.000Z',
+    completed_at: null,
   };
 
-  // Before due time
   assert.equal(
-    evaluateEscalationStep(baseTask, new Date('2026-12-18T12:29:00.000Z'), defaultSettings),
+    evaluateEscalationStep(baseTask, new Date('2026-12-18T12:29:00.000Z'), defaultProfile),
     null,
   );
 
-  // T = 0 min -> Step 1 WhatsApp
   const step1 = evaluateEscalationStep(
     baseTask,
     new Date('2026-12-18T12:30:00.000Z'),
-    defaultSettings,
+    defaultProfile,
   );
   assert.equal(step1?.nextStep, 1);
   assert.equal(step1?.channelKind, 'WHATSAPP');
 
-  // T + 10 min -> Step 2 Telegram Call (even if Step 1 fired at T=0)
   const taskAfterStep1: Task = {
     ...baseTask,
-    currentEscalationStep: 1,
-    lastEscalatedAt: '2026-12-18T12:30:00.000Z',
+    current_escalation_step: 1,
+    last_escalated_at: '2026-12-18T12:30:00.000Z',
   };
   const step2 = evaluateEscalationStep(
     taskAfterStep1,
     new Date('2026-12-18T12:40:00.000Z'),
-    defaultSettings,
+    defaultProfile,
   );
   assert.equal(step2?.nextStep, 2);
   assert.equal(step2?.channelKind, 'TELEGRAM');
 
-  // T + 20 min -> Step 3 ntfy.sh Alarm
   const taskAfterStep2: Task = {
     ...baseTask,
-    currentEscalationStep: 2,
-    lastEscalatedAt: '2026-12-18T12:40:00.000Z',
+    current_escalation_step: 2,
+    last_escalated_at: '2026-12-18T12:40:00.000Z',
   };
   const step3 = evaluateEscalationStep(
     taskAfterStep2,
     new Date('2026-12-18T12:50:00.000Z'),
-    defaultSettings,
+    defaultProfile,
   );
   assert.equal(step3?.nextStep, 3);
   assert.equal(step3?.channelKind, 'NTFY');
 
-  // DONE task never escalates
   assert.equal(
     evaluateEscalationStep(
       { ...baseTask, status: 'DONE' },
       new Date('2026-12-18T13:00:00.000Z'),
-      defaultSettings,
+      defaultProfile,
     ),
     null,
   );
 });
 
-test('parseReplyCommand handles done and snooze commands', () => {
+test('parseReplyCommand handles done, ok, stop, and snooze commands', () => {
   assert.deepEqual(parseReplyCommand('done'), { action: 'DONE', taskId: undefined });
-  assert.deepEqual(parseReplyCommand('done 4'), { action: 'DONE', taskId: 4 });
+  assert.deepEqual(parseReplyCommand('stop'), { action: 'DONE', taskId: undefined });
+  assert.deepEqual(parseReplyCommand('ok'), { action: 'DONE', taskId: undefined });
   assert.deepEqual(parseReplyCommand('snooze 15'), {
     action: 'SNOOZE',
     minutes: 15,
@@ -133,3 +143,57 @@ test('formatCountdown formats upcoming, overdue, and snoozed states', () => {
     'Snoozed in 30m',
   );
 });
+
+test('normalizePhone, normalizePhoneForStorage, and phonesMatch handle WhatsApp formats', () => {
+  assert.equal(normalizePhone('+91 98765-43210'), '919876543210');
+  assert.equal(normalizePhone('0091 (98765) 43210'), '919876543210');
+  assert.equal(normalizePhoneForStorage('+91 98765-43210'), '+919876543210');
+  assert.equal(normalizePhoneForStorage('91 98765-43210'), '919876543210');
+  assert.equal(phonesMatch('+91 98765 43210', '919876543210'), true);
+  assert.equal(phonesMatch('0091-98765-43210', '+919876543210'), true);
+  assert.equal(phonesMatch('9876543210', '+919876543210'), true);
+  assert.equal(phonesMatch('+919876543210', '+919999988888'), false);
+  assert.equal(phonesMatch('', '919876543210'), false);
+});
+
+test('normalizeTelegramUser and buildTelegramCallUrl enforce single leading @ and https format', () => {
+  assert.equal(normalizeTelegramUser('sample_user'), '@sample_user');
+  assert.equal(normalizeTelegramUser('@sample_user'), '@sample_user');
+  assert.equal(normalizeTelegramUser('  @@sample_user  '), '@sample_user');
+  assert.equal(normalizeTelegramUser('   '), '');
+  assert.equal(
+    buildTelegramCallUrl('sample_user', 'Submit lab report'),
+    'https://api.callmebot.com/start.php?user=@sample_user&text=Submit%20lab%20report',
+  );
+  assert.equal(
+    buildTelegramCallUrl('@@sample_user', 'Submit lab report'),
+    'https://api.callmebot.com/start.php?user=@sample_user&text=Submit%20lab%20report',
+  );
+});
+
+test('normalizeNtfyTopic trims slashes and whitespace', () => {
+  assert.equal(normalizeNtfyTopic('  /my-private-topic/ '), 'my-private-topic');
+  assert.equal(normalizeNtfyTopic('   '), '');
+});
+
+test('parseChannelResponseSnippet extracts clean messages from Meta, ntfy, and CallMeBot', () => {
+  assert.equal(
+    parseChannelResponseSnippet(
+      JSON.stringify({ error: { message: 'Invalid OAuth access token.', code: 190 } }),
+    ),
+    'Invalid OAuth access token. (code 190)',
+  );
+  assert.equal(
+    parseChannelResponseSnippet(JSON.stringify({ messages: [{ id: 'wamid.12345' }] })),
+    'Message accepted by Meta (id: wamid.12345)',
+  );
+  assert.equal(
+    parseChannelResponseSnippet(JSON.stringify({ id: 'abc123', message: 'URGENT ALARM' })),
+    'Published (id: abc123) — URGENT ALARM',
+  );
+  assert.equal(
+    parseChannelResponseSnippet('<p><b>Success!</b> Calling&nbsp;user now.</p>'),
+    'Success! Calling user now.',
+  );
+});
+

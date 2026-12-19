@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react';
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -7,12 +9,13 @@ import {
   Trash2,
   Send,
 } from 'lucide-react';
-import type { EscalationLog, LogStatus } from '../types/nagmind';
+import type { EscalationLog, LogStatus } from '@/types/nagmind';
 
 interface LogsViewProps {
   logs: EscalationLog[];
+  defaultPhone: string;
   onClearLogs: () => Promise<void>;
-  onSimulateWebhookReply: (text: string) => Promise<string>;
+  onSimulateWebhookReply: (text: string, fromPhone?: string) => Promise<string>;
 }
 
 const STATUS_META: Record<
@@ -43,13 +46,22 @@ const STATUS_META: Record<
 
 export const LogsView: React.FC<LogsViewProps> = ({
   logs,
+  defaultPhone,
   onClearLogs,
   onSimulateWebhookReply,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'ALL' | LogStatus>('ALL');
   const [replyText, setReplyText] = useState('done');
+  const [fromPhone, setFromPhone] = useState(defaultPhone);
   const [replyFeedback, setReplyFeedback] = useState<string | null>(null);
   const [sendingReply, setSendingReply] = useState(false);
+  const phoneEditedRef = useRef(false);
+
+  useEffect(() => {
+    if (!phoneEditedRef.current) {
+      setFromPhone(defaultPhone);
+    }
+  }, [defaultPhone]);
 
   const filtered = useMemo(() => {
     if (statusFilter === 'ALL') return logs;
@@ -61,7 +73,10 @@ export const LogsView: React.FC<LogsViewProps> = ({
     if (!replyText.trim()) return;
     setSendingReply(true);
     try {
-      const msg = await onSimulateWebhookReply(replyText.trim());
+      const msg = await onSimulateWebhookReply(
+        replyText.trim(),
+        fromPhone.trim() || undefined,
+      );
       setReplyFeedback(msg);
     } finally {
       setSendingReply(false);
@@ -77,7 +92,7 @@ export const LogsView: React.FC<LogsViewProps> = ({
               Escalation History
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Delivered, mocked, and skipped alerts across WhatsApp, Telegram, and ntfy.
+              Delivered, mocked, failed, and skipped alerts across WhatsApp, Telegram, and ntfy.
             </p>
           </div>
 
@@ -93,7 +108,6 @@ export const LogsView: React.FC<LogsViewProps> = ({
           )}
         </div>
 
-        {/* Status Filter Bar */}
         <div
           role="tablist"
           aria-label="Filter logs by delivery status"
@@ -133,7 +147,7 @@ export const LogsView: React.FC<LogsViewProps> = ({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      {entry.taskTitle}
+                      {entry.task_title}
                     </h2>
                     <span className={`inline-flex items-center gap-1.5 text-xs font-mono font-semibold ${meta.color}`}>
                       <StatusIcon className="w-3.5 h-3.5" />
@@ -144,17 +158,17 @@ export const LogsView: React.FC<LogsViewProps> = ({
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-mono text-slate-500 dark:text-slate-400">
                     <span>{entry.channel}</span>
                     <span aria-hidden="true">·</span>
-                    <span>Step {entry.stepNumber}</span>
+                    <span>Step {entry.step_number}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{entry.createdAt}</span>
+                    <span>{entry.created_at}</span>
                   </div>
 
                   <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 rounded-xl p-3 font-mono break-words">
-                    {entry.payloadSummary}
+                    {entry.payload_summary}
                   </p>
 
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {entry.responseDetail}
+                    {entry.response_snippet}
                   </p>
                 </article>
               );
@@ -163,7 +177,6 @@ export const LogsView: React.FC<LogsViewProps> = ({
         )}
       </section>
 
-      {/* WhatsApp Reply Webhook Tester */}
       <aside className="lg:col-span-4 space-y-4">
         <form
           onSubmit={handleWebhookTest}
@@ -173,8 +186,23 @@ export const LogsView: React.FC<LogsViewProps> = ({
             Test WhatsApp Reply Webhook
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Simulates an incoming POST to <code className="font-mono">/api/webhook/whatsapp</code> with commands like <code className="font-mono">done</code> or <code className="font-mono">snooze 15</code>.
+            Simulates an incoming POST to <code className="font-mono">/api/webhook/whatsapp</code> with commands like <code className="font-mono">done</code>, <code className="font-mono">stop</code>, or <code className="font-mono">snooze 15</code>.
           </p>
+
+          <label htmlFor="webhook-from-input" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Sender WhatsApp Number
+          </label>
+          <input
+            id="webhook-from-input"
+            type="tel"
+            value={fromPhone}
+            onChange={(e) => {
+              phoneEditedRef.current = true;
+              setFromPhone(e.target.value);
+            }}
+            placeholder={defaultPhone || '+919876543210'}
+            className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
+          />
 
           <label htmlFor="webhook-reply-input" className="sr-only">
             Simulated WhatsApp reply text
@@ -184,7 +212,7 @@ export const LogsView: React.FC<LogsViewProps> = ({
             type="text"
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
-            placeholder='done or snooze 15'
+            placeholder="done or snooze 15"
             className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
           />
 

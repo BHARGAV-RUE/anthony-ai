@@ -1,6 +1,6 @@
 {
   "name": "NagMind — Persistent AI Task Reminder",
-  "description": "Mobile-first personal AI task reminder PWA with a multi-step escalation engine across WhatsApp, Telegram VoIP, and ntfy.sh, plus a complete Java 21 Spring Boot backend.",
+  "description": "Mobile-first personal AI task reminder PWA with a multi-step escalation engine across WhatsApp, Telegram VoIP, and ntfy.sh, built with Next.js App Router, Vercel, and Supabase.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -4,65 +4,78 @@ export type TaskStatus = 'ACTIVE' | 'SNOOZED' | 'DONE';
 
 export type LogStatus = 'SUCCESS' | 'FAILED' | 'MOCKED' | 'SKIPPED';
 
-export type ChannelType =
-  | 'WHATSAPP_META'
-  | 'WHATSAPP_CALLMEBOT'
-  | 'TELEGRAM_CALLMEBOT'
-  | 'NTFY';
-
 export type WhatsAppProviderMode = 'meta' | 'callmebot' | 'mock' | 'disabled';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  display_name: string;
+}
 
 export interface Task {
   id: number;
+  user_id: string | null;
   title: string;
   notes: string;
-  dueTime: string; // ISO timestamp
-  repeatIntervalMinutes: number;
+  due_time: string; // ISO-8601 timestamp (Asia/Kolkata default)
+  repeat_interval_minutes: number;
   priority: Priority;
-  escalationEnabled: boolean;
+  escalation_enabled: boolean;
   status: TaskStatus;
-  currentEscalationStep: number; // 0 = not started, 1 = WhatsApp, 2 = Telegram Call, 3 = ntfy Alarm
-  snoozedUntil: string | null;
-  lastEscalatedAt: string | null;
-  createdAt: string;
-  completedAt: string | null;
+  current_escalation_step: number; // 0 = pending, 1 = WhatsApp, 2 = Telegram VoIP, 3 = ntfy Alarm
+  snoozed_until: string | null;
+  last_escalated_at: string | null;
+  created_at: string;
+  completed_at: string | null;
 }
 
 export interface ParsedTaskInput {
   title: string;
   notes: string;
-  dueTime: string;
-  repeatIntervalMinutes: number;
+  due_time: string;
+  repeat_interval_minutes: number;
   priority: Priority;
-  escalationEnabled: boolean;
+  escalation_enabled: boolean;
 }
 
 export interface EscalationLog {
   id: number;
-  taskId: number | null;
-  taskTitle: string;
-  stepNumber: number;
+  user_id: string | null;
+  task_id: number | null;
+  task_title: string;
+  step_number: number;
   channel: string;
   status: LogStatus;
-  payloadSummary: string;
-  responseDetail: string;
-  createdAt: string;
+  payload_summary: string;
+  response_snippet: string;
+  created_at: string;
 }
 
-export interface RuntimeSettings {
-  whatsappProvider: WhatsAppProviderMode;
-  whatsappEnabled: boolean;
-  telegramEnabled: boolean;
-  ntfyEnabled: boolean;
-  step1DelayMinutes: number; // Default 0
-  step2DelayMinutes: number; // Default 10
-  step3DelayMinutes: number; // Default 20
+export interface EscalationTimingSettings {
+  step1_delay_min: number;
+  step2_delay_min: number;
+  step3_delay_min: number;
 }
 
-export type IntegrationHealth = 'CONNECTED' | 'MOCK_MODE' | 'DISABLED';
+export interface UserProfile extends EscalationTimingSettings {
+  user_id: string;
+  display_name: string;
+  whatsapp_number: string;
+  whatsapp_provider: WhatsAppProviderMode;
+  callmebot_wa_api_key: string | null;
+  telegram_user: string | null;
+  ntfy_topic: string | null;
+  whatsapp_enabled: boolean;
+  telegram_enabled: boolean;
+  ntfy_enabled: boolean;
+  updated_at?: string;
+}
+
+export type IntegrationHealth = 'CONNECTED' | 'NOT_SET' | 'MOCK_MODE' | 'DISABLED';
 
 export interface IntegrationStatusCard {
   id: string;
+  scope: 'personal' | 'server';
   name: string;
   role: string;
   health: IntegrationHealth;
@@ -71,9 +84,10 @@ export interface IntegrationStatusCard {
   canToggle: boolean;
   enabled: boolean;
   testChannel?: string;
+  testLabel?: string;
 }
 
-export interface AppSettingsResponse {
-  settings: RuntimeSettings;
+export interface SettingsApiResponse {
+  profile: UserProfile;
   integrations: IntegrationStatusCard[];
 }

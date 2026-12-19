@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "NagMind — Persistent AI Task Reminder",
+  "short_name": "NagMind",
+  "description": "Mobile-first personal AI task reminder PWA with multi-step escalation across WhatsApp, Telegram VoIP, and ntfy.sh.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0B0F17",
+  "theme_color": "#0B0F17",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

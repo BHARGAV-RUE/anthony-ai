@@ -1,3 +1,5 @@
+'use client';
+
 import React, { useMemo, useState } from 'react';
 import {
   BellRing,
@@ -9,19 +11,19 @@ import {
   Siren,
   Trash2,
 } from 'lucide-react';
-import { formatCountdown } from '../lib/nagEngine';
-import type { RuntimeSettings, Task, TaskStatus } from '../types/nagmind';
+import { formatCountdown } from '@/lib/nagEngine';
+import type { Task, TaskStatus, UserProfile } from '@/types/nagmind';
 
 interface TasksViewProps {
   tasks: Task[];
-  settings: RuntimeSettings;
+  profile: UserProfile;
   loading: boolean;
   onDone: (id: number) => Promise<void>;
   onSnooze: (id: number, minutes: number) => Promise<void>;
   onTriggerAlert: (id: number) => Promise<void>;
   onDelete: (id: number) => Promise<void>;
   onOpenQuickAdd: () => void;
-  onRunSchedulerTick: () => Promise<void>;
+  onRunSchedulerTick: () => Promise<string | null>;
 }
 
 type FilterTab = 'ACTIVE' | 'SNOOZED' | 'DONE' | 'ALL';
@@ -42,7 +44,7 @@ const PRIORITY_TEXT_STYLE: Record<Task['priority'], string> = {
 
 export const TasksView: React.FC<TasksViewProps> = ({
   tasks,
-  settings,
+  profile,
   loading,
   onDone,
   onSnooze,
@@ -54,6 +56,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [filter, setFilter] = useState<FilterTab>('ACTIVE');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [tickBusy, setTickBusy] = useState(false);
+  const [tickNotice, setTickNotice] = useState<string | null>(null);
 
   const counts = useMemo(() => {
     const map: Record<TaskStatus | 'ALL', number> = {
@@ -82,8 +85,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   const handleTick = async () => {
     setTickBusy(true);
+    setTickNotice(null);
     try {
-      await onRunSchedulerTick();
+      const msg = await onRunSchedulerTick();
+      if (msg) setTickNotice(msg);
     } finally {
       setTickBusy(false);
     }
@@ -93,7 +98,6 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Main Task Feed */}
       <section className="lg:col-span-8 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -101,7 +105,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               Active Reminders
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Persistent escalation runs every 60 seconds until acknowledged.
+              Persistent escalation driven by <code className="font-mono text-xs">/api/tick</code> until acknowledged.
             </p>
           </div>
 
@@ -112,15 +116,20 @@ export const TasksView: React.FC<TasksViewProps> = ({
             className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 disabled:opacity-50 transition whitespace-nowrap shrink-0"
           >
             <BellRing className="w-4 h-4 text-orange-600 dark:text-orange-400" />
-            <span>{tickBusy ? 'Checking...' : 'Run Scheduler Now'}</span>
+            <span>{tickBusy ? 'Checking...' : 'Run Tick Now'}</span>
           </button>
         </div>
 
-        {/* Segmented Filter Tabs */}
+        {tickNotice && (
+          <p role="status" className="text-xs font-mono text-slate-600 dark:text-slate-300">
+            {tickNotice}
+          </p>
+        )}
+
         <div
           role="tablist"
           aria-label="Filter reminders by status"
-          className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+          className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
         >
           {(
             [
@@ -136,7 +145,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               role="tab"
               aria-selected={filter === key}
               onClick={() => setFilter(key)}
-              className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap truncate ${
+              className={`flex-1 min-h-[40px] px-1.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition whitespace-nowrap ${
                 filter === key
                   ? 'bg-white dark:bg-[#1C2536] text-slate-900 dark:text-slate-50 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -157,7 +166,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               No reminders in {filter.toLowerCase()}
             </p>
             <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-              Use Quick Add AI to turn casual sentences into persistent multi-channel reminders.
+              Use Quick Add AI to turn casual phrases or voice notes into persistent multi-channel reminders.
             </p>
             <button
               type="button"
@@ -172,9 +181,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <div className="space-y-3" data-testid="tasks-list">
             {filteredTasks.map((task) => {
               const countdown = formatCountdown(
-                task.dueTime,
+                task.due_time,
                 task.status,
-                task.snoozedUntil,
+                task.snoozed_until,
                 now,
               );
               const isOverdue = countdown.startsWith('Overdue') && task.status === 'ACTIVE';
@@ -186,7 +195,6 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   data-testid={`task-card-${task.id}`}
                   className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-4 sm:p-5 space-y-4 transition-colors"
                 >
-                  {/* Header: Title + Unboxed Metadata */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1.5">
                       <h2
@@ -215,12 +223,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
                         </span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono">
-                          Every {task.repeatIntervalMinutes}m
+                          Every {task.repeat_interval_minutes}m
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>
-                          {task.escalationEnabled
-                            ? STEP_LABELS[task.currentEscalationStep] || 'Escalation active'
+                          {task.escalation_enabled
+                            ? STEP_LABELS[task.current_escalation_step] || 'Escalation active'
                             : 'Single alert'}
                         </span>
                       </div>
@@ -243,35 +251,34 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     </button>
                   </div>
 
-                  {/* Escalation Step Ladder (Step 1 -> Step 2 -> Step 3) */}
-                  {task.escalationEnabled && task.status !== 'DONE' && (
+                  {task.escalation_enabled && task.status !== 'DONE' && (
                     <div className="grid grid-cols-3 gap-2 pt-1">
                       {[
                         {
                           step: 1,
                           label: 'WhatsApp',
-                          sub: `T+${settings.step1DelayMinutes}m`,
+                          sub: `T+${profile.step1_delay_min}m`,
                           Icon: MessageSquare,
                         },
                         {
                           step: 2,
-                          label: 'Telegram Call',
-                          sub: `T+${settings.step2DelayMinutes}m`,
+                          label: 'Telegram',
+                          sub: `T+${profile.step2_delay_min}m`,
                           Icon: PhoneCall,
                         },
                         {
                           step: 3,
-                          label: 'ntfy Alarm',
-                          sub: `T+${settings.step3DelayMinutes}m`,
+                          label: 'ntfy.sh',
+                          sub: `T+${profile.step3_delay_min}m`,
                           Icon: Siren,
                         },
                       ].map(({ step, label, sub, Icon }) => {
-                        const reached = task.currentEscalationStep >= step;
-                        const active = task.currentEscalationStep === step;
+                        const reached = task.current_escalation_step >= step;
+                        const active = task.current_escalation_step === step;
                         return (
                           <div
                             key={step}
-                            className={`rounded-xl px-2.5 py-2 border text-xs transition ${
+                            className={`rounded-xl px-2 sm:px-2.5 py-2 border text-[11px] sm:text-xs transition ${
                               active
                                 ? 'border-orange-500/60 bg-orange-500/10 text-orange-700 dark:text-orange-300'
                                 : reached
@@ -279,9 +286,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                                   : 'border-slate-200/80 dark:border-slate-800 text-slate-400 dark:text-slate-500'
                             }`}
                           >
-                            <div className="flex items-center gap-1.5 font-semibold truncate">
-                              <Icon className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{label}</span>
+                            <div className="flex items-center gap-1 sm:gap-1.5 font-semibold whitespace-nowrap">
+                              <Icon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                              <span>{label}</span>
                             </div>
                             <div className="mt-0.5 font-mono text-[11px] opacity-80">
                               {active ? 'Active' : reached ? 'Sent' : sub}
@@ -292,7 +299,6 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     </div>
                   )}
 
-                  {/* One-Tap Action Row */}
                   <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
                     {task.status !== 'DONE' && (
                       <button
@@ -337,10 +343,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       aria-label={`Trigger test alert for ${task.title}`}
                       disabled={isBusy}
                       onClick={() => handleAction(task.id, () => onTriggerAlert(task.id))}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl border border-orange-500/40 text-orange-700 dark:text-orange-300 bg-orange-500/5 hover:bg-orange-500/15 text-xs font-semibold disabled:opacity-50 transition whitespace-nowrap shrink-0 ml-auto"
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl border border-orange-500/40 text-orange-700 dark:text-orange-300 bg-orange-500/5 hover:bg-orange-500/15 text-xs font-semibold disabled:opacity-50 transition whitespace-nowrap shrink-0 w-full sm:w-auto sm:ml-auto"
                     >
                       <BellRing className="w-4 h-4" />
-                      <span>Trigger Test Alert</span>
+                      <span>Test Alert</span>
                     </button>
                   </div>
                 </article>
@@ -350,14 +356,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
         )}
       </section>
 
-      {/* Desktop Right Column: Escalation Ladder Summary & Quick Action */}
       <aside className="lg:col-span-4 space-y-4">
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-5 space-y-4">
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
             Escalation Protocol
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Due tasks step through three channels until you tap Done, Snooze, or reply &ldquo;done&rdquo; via WhatsApp.
+            Triggered by <code className="font-mono">cron-job.org</code> hitting <code className="font-mono">/api/tick</code> every minute until acknowledged.
           </p>
 
           <ol className="space-y-3 pt-1">
@@ -369,8 +374,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   1. WhatsApp Message
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                  T+{settings.step1DelayMinutes}m · {settings.whatsappProvider}
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
+                  T+{profile.step1_delay_min}m · {profile.whatsapp_number || 'Not set'}
                 </p>
               </div>
             </li>
@@ -383,8 +388,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   2. Telegram VoIP TTS Call
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                  T+{settings.step2DelayMinutes}m · {settings.telegramEnabled ? 'Enabled' : 'Disabled'}
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
+                  T+{profile.step2_delay_min}m · {profile.telegram_enabled ? profile.telegram_user || 'Not set' : 'Disabled'}
                 </p>
               </div>
             </li>
@@ -397,8 +402,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   3. ntfy.sh + MacroDroid Alarm
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                  T+{settings.step3DelayMinutes}m · {settings.ntfyEnabled ? 'Enabled' : 'Disabled'}
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
+                  T+{profile.step3_delay_min}m · {profile.ntfy_enabled ? profile.ntfy_topic || 'Not set' : 'Disabled'}
                 </p>
               </div>
             </li>
